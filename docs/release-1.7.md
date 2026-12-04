@@ -8,8 +8,8 @@
 
 - **Continuous microphone audio.** macOS delivers the source microphone in ~100 ms batches. Four bounded queues along the path (capture output, send threshold, receiver write queue, virtual-device ring buffer) were sized for single 20 ms frames, so every batch lost roughly 38 ms. Measured on the receiving Mac: zero-filled samples dropped from 38% to 0.000%, with no silence gaps of 32 samples or longer.
 - **声音不再断续。** macOS 每约 100 ms 批量交付一次来源麦克风音频，而链路上的四处有界队列（采集输出、发送阈值、接收端写入队列、虚拟设备环形缓冲）按单个 20 ms 帧设计，每批丢失约 38 ms。接收端实测：零值采样从 38% 降至 0.000%，不再出现 32 个采样以上的静音空洞。
-- The virtual microphone now keeps a 40 ms prebuffer and tolerates up to 200 ms ahead, instead of clearing its buffer on small timing drift. Added latency is bounded by these values; end-to-end latency was not separately measured.
-- 虚拟麦克风改为 40 ms 预缓冲、最多允许超前 200 ms，轻微时序抖动不再清空缓冲。新增延迟受此上限约束；端到端延迟未单独测量。
+- The virtual microphone now keeps a 40 ms prebuffer and tolerates up to 200 ms ahead, instead of clearing its buffer on small timing drift. Under backpressure, each application-side queue is capped at ~160 ms (worst-case queued latency ~0.5–0.7 s); end-to-end latency was not separately measured.
+- 虚拟麦克风改为 40 ms 预缓冲、最多允许超前 200 ms，轻微时序抖动不再清空缓冲。背压下应用侧各段队列均限制在约 160 ms（整体最坏排队延迟压低至约 0.5–0.7 秒以内）；端到端延迟未单独测量。
 - Build scripts work with the macOS system bash 3.2.
 - 构建脚本兼容 macOS 自带的 bash 3.2。
 

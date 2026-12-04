@@ -777,7 +777,7 @@ final class BridgeStore: ObservableObject {
             self.microphone.start(streamID:streamID, onFrame: { [weak self] packet in
                 guard let self, self.outgoingMicrophone == streamID, self.ready, self.mode == .wired else { return }
                 // Drop stale audio before encryption: queued input packets keep their ordering.
-                guard let link = self.link, link.queuedBytes < 32_768 else { return }
+                guard let link = self.link, link.queuedBytes < 24_576 else { return }
                 self.sentMicrophoneFrames += 1
                 self.session?.send(Message(.audioFrame, audio:packet))
             }, onFailure: { [weak self] reason in

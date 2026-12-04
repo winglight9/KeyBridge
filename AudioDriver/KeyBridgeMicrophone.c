@@ -132,12 +132,16 @@ static OSStatus writePacket(pid_t pid, CFDataRef data) {
     gSequence = h.sequence;
     if (h.flags == KB_AUDIO_FLAG_END) { clearRing(); gSession = 0; gWriterPID = 0; goto done; }
     UInt64 host = mach_absolute_time(), playhead = nowFrame(host);
-    // Keep at most 200 ms ahead to absorb 100 ms tap bursts + jitter.
+    // Keep at least one 512-frame IO window ahead to avoid colliding with active reads,
+    // and at most 200 ms ahead to absorb 100 ms tap bursts + jitter.
     // On underrun, advance the write cursor to a 40 ms prebuffer without wiping valid frames.
-    if (gWriteFrame == 0 || gWriteFrame < playhead) {
+    // On overflow, drop the incoming excess packet instead of clearing already-buffered audio.
+    if (gWriteFrame == 0 || gWriteFrame < playhead + kClockPeriod) {
         gWriteFrame = playhead + 1920;
     } else if (gWriteFrame > playhead + 9600) {
-        clearRing(); gWriteFrame = playhead + 1920;
+        atomic_store_explicit(&gLastPacket, host, memory_order_release);
+        atomic_store_explicit(&gEnabled, true, memory_order_release);
+        goto done;
     }
     UInt64 epoch = atomic_load_explicit(&gEpoch, memory_order_acquire);
     const UInt8 *bytes = CFDataGetBytePtr(data) + 32;
