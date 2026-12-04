@@ -222,14 +222,18 @@ final class DeviceEventCapture {
         // identified internal-trackpad event, never arbitrary synthetic mouse input.
         let companion = nativeGestureEvent && event.type.rawValue == NativeGestureEvent.dockEventType && senders.isEmpty &&
             now-lastPhysicalGestureAt < 0.1 && event.getIntegerValueField(.eventSourceUnixProcessID) == 0
-        guard !senders.isEmpty || companion else {
+        // System-defined media/brightness keys (type 14, subtype 8) are synthesized above HID
+        // and often omit the physical keyboard's IOHIDEvent sender ID.
+        let systemMediaKey = nativeKeyboardEnabled && type.rawValue == NativeKeyboardEvent.systemType &&
+            NativeKeyboardEvent.accepts(event) && senders.isEmpty && sourcePID == 0
+        guard !senders.isEmpty || companion || systemMediaKey else {
             count("unidentified"); count("unidentifiedType" + String(type.rawValue)); if type == .scrollWheel { count("scrollUnidentified") }
             if nativeGestureEvent { count("gestureUnidentified") }
             rememberLocalPointer(type,event:event)
             return Unmanaged.passUnretained(event)
         }
         let eligible = nativeGestureEvent ? gestureAllowed : allowed
-        guard companion || !eligible.isDisjoint(with:senders) else {
+        guard companion || systemMediaKey || !eligible.isDisjoint(with:senders) else {
             count("excluded"); count("excludedType" + String(type.rawValue));
             for sender in senders.prefix(4) { count("excludedSender" + String(sender)) }
             if type == .scrollWheel { count("scrollExcluded") }
@@ -238,6 +242,7 @@ final class DeviceEventCapture {
             return Unmanaged.passUnretained(event)
         }
         if companion { count("gestureCompanionMatched") }
+        if systemMediaKey { count("systemKeyCompanionMatched") }
         if nativeGestureEvent {
             count("gestureQuartzType" + String(event.type.rawValue))
             count("gestureAppKitType" + String(NSEvent(cgEvent:event)?.type.rawValue ?? 0))
