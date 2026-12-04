@@ -8,7 +8,7 @@ A lightweight macOS menu bar app that lets you use your MacBook’s built-in key
 
 **macOS 14+ · Apple Silicon Beta · 简体中文 / English · MIT**
 
-[官网 / Website](https://keybridge.886366.xyz/) · [下载 v1.6 / Download](https://github.com/winglight9/KeyBridge/releases/tag/v1.6) · [安装指南 / Setup](docs/setup.md) · [实现原理 / Architecture](docs/architecture.md) · [安全说明 / Security](SECURITY.md)
+[官网 / Website](https://keybridge.886366.xyz/) · [下载 v1.7 / Download](https://github.com/winglight9/KeyBridge/releases/tag/v1.7) · [安装指南 / Setup](docs/setup.md) · [实现原理 / Architecture](docs/architecture.md) · [安全说明 / Security](SECURITY.md)
 
 ---
 
@@ -31,7 +31,7 @@ A lightweight macOS menu bar app that lets you use your MacBook’s built-in key
 
 ## 三步用起来 / Quick start
 
-1. **两台都装同一个软件**：下载 [KeyBridge v1.6](https://github.com/winglight9/KeyBridge/releases/tag/v1.6)，先拖进「应用程序」再打开，避免系统反复弹窗要权限。
+1. **两台都装同一个软件**：下载 [KeyBridge v1.7](https://github.com/winglight9/KeyBridge/releases/tag/v1.7)，先拖进「应用程序」再打开，避免系统反复弹窗要权限。
 2. **给一次权限**：打字那台给「输入监控 + 辅助功能」，被控制那台给「辅助功能」；弹窗询问本地网络或蓝牙时点允许。
 3. **核对 6 位验证码，选谁控谁**：两边确认 6 位数字一致并点同意，在菜单里选好用哪台控哪台即可（两边自动同步，不用重复设）。
 
@@ -53,7 +53,7 @@ A lightweight macOS menu bar app that lets you use your MacBook’s built-in key
 - Use a **certified Thunderbolt 3, 4, or 5 USB-C cable** (or a USB4 cable explicitly confirmed for Mac-to-Mac Thunderbolt networking). Charging wattage or display labels alone are not enough.
 - **Mac mini (2024, M4 / M4 Pro):** always use one of the **three rear Thunderbolt ports**. The two front USB-C ports are USB 3 only and cannot establish Thunderbolt Bridge.
 
-更多线材排查见 [setup.md](docs/setup.md#cable-and-ports--线材与接口) 与 [v1.6 发布说明](docs/release-1.6.md)。
+更多线材排查见 [setup.md](docs/setup.md#cable-and-ports--线材与接口) 与 [v1.7 发布说明](docs/release-1.7.md)。
 
 ---
 

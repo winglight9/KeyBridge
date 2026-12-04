@@ -725,12 +725,12 @@ final class BridgeStore: ObservableObject {
     }
     private func prepareMicrophoneReceiver() {
         guard let id = incomingMicrophone, !receiverStarting, !microphoneProbePending else { return }
-        let compatible = microphoneDriverAvailable && (microphoneDriverDetails["implementationVersion"] as? Int ?? 0) >= 2
+        let compatible = microphoneDriverAvailable && (microphoneDriverDetails["implementationVersion"] as? Int ?? 0) >= 3
         if !compatible {
             let infoPath = "/Library/Audio/Plug-Ins/HAL/KeyBridgeMicrophone.driver/Contents/Info.plist"
             let info = (try? Data(contentsOf:URL(fileURLWithPath:infoPath))).flatMap { try? PropertyListSerialization.propertyList(from:$0, format:nil) as? [String:Any] }
             let installedBuild = Int(info?["CFBundleVersion"] as? String ?? "0") ?? 0
-            if installedBuild >= 2 {
+            if installedBuild >= 5 {
                 microphoneSetupMessage = text("Waiting for the microphone component to reload…", "等待麦克风组件重新加载…")
                 session?.send(Message(.audioPreparing, detail:text("The updated receiving component needs to load on ", "请在接收端完成组件更新并重新加载：") + local.name, audio:AudioPacket(streamID:id)))
                 guard !receiverReloadOffered else { return }; receiverReloadOffered = true
@@ -777,7 +777,7 @@ final class BridgeStore: ObservableObject {
             self.microphone.start(streamID:streamID, onFrame: { [weak self] packet in
                 guard let self, self.outgoingMicrophone == streamID, self.ready, self.mode == .wired else { return }
                 // Drop stale audio before encryption: queued input packets keep their ordering.
-                guard let link = self.link, link.queuedBytes < 8192 else { return }
+                guard let link = self.link, link.queuedBytes < 32_768 else { return }
                 self.sentMicrophoneFrames += 1
                 self.session?.send(Message(.audioFrame, audio:packet))
             }, onFailure: { [weak self] reason in

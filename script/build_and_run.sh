@@ -9,8 +9,8 @@ KEYBRIDGE_APP="$KEYBRIDGE_ROOT/outputs/KeyBridge.app"
 if [[ "$KEYBRIDGE_MODE" != "--build-only" ]]; then
   pkill -x KeyBridge >/dev/null 2>&1 || true
 fi
-swift build "${KEYBRIDGE_SWIFT_FLAGS[@]}" -c "$KEYBRIDGE_CONFIGURATION" --product KeyBridge
-KEYBRIDGE_BINARY="$(swift build "${KEYBRIDGE_SWIFT_FLAGS[@]}" -c "$KEYBRIDGE_CONFIGURATION" --show-bin-path)/KeyBridge"
+swift build ${KEYBRIDGE_SWIFT_FLAGS[@]+"${KEYBRIDGE_SWIFT_FLAGS[@]}"} -c "$KEYBRIDGE_CONFIGURATION" --product KeyBridge
+KEYBRIDGE_BINARY="$(swift build ${KEYBRIDGE_SWIFT_FLAGS[@]+"${KEYBRIDGE_SWIFT_FLAGS[@]}"} -c "$KEYBRIDGE_CONFIGURATION" --show-bin-path)/KeyBridge"
 mkdir -p "$KEYBRIDGE_APP/Contents/MacOS" "$KEYBRIDGE_APP/Contents/Resources/en.lproj" "$KEYBRIDGE_APP/Contents/Resources/zh-Hans.lproj"
 cp "$KEYBRIDGE_BINARY" "$KEYBRIDGE_APP/Contents/MacOS/KeyBridge"
 cp "$KEYBRIDGE_ROOT/Assets/Brand/AppIcon.icns" "$KEYBRIDGE_ROOT/Assets/Brand/MenuBar.pdf" "$KEYBRIDGE_ROOT/Assets/Brand/MenuBarActive.pdf" "$KEYBRIDGE_APP/Contents/Resources/"
@@ -26,8 +26,8 @@ cat > "$KEYBRIDGE_APP/Contents/Info.plist" <<'PLIST'
 <key>CFBundleDisplayName</key><string>KeyBridge</string>
 <key>CFBundleIconFile</key><string>KeyBridgeAppIcon.icns</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>1.6</string>
-<key>CFBundleVersion</key><string>10</string>
+<key>CFBundleShortVersionString</key><string>1.7</string>
+<key>CFBundleVersion</key><string>11</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSPrincipalClass</key><string>NSApplication</string>
 <key>LSUIElement</key><true/>

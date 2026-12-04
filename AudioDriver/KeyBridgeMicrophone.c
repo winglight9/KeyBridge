@@ -22,7 +22,7 @@
 
 _Static_assert(sizeof(KBAudioPacketHeader) == 32, "IPC header layout");
 _Static_assert(ATOMIC_LLONG_LOCK_FREE == 2 && ATOMIC_INT_LOCK_FREE == 2, "Realtime ring requires lock-free atomics");
-enum { kPlugin = kAudioObjectPlugInObject, kDevice = 2, kInput = 3, kRingFrames = 8192, kClockPeriod = 512 };
+enum { kPlugin = kAudioObjectPlugInObject, kDevice = 2, kInput = 3, kRingFrames = 16384, kClockPeriod = 512 };
 static AudioServerPlugInHostRef gHost;
 static _Atomic UInt32 gRefs = 1, gRunning = 0;
 static _Atomic bool gStreamActive = true, gEnabled = false;
@@ -132,9 +132,12 @@ static OSStatus writePacket(pid_t pid, CFDataRef data) {
     gSequence = h.sequence;
     if (h.flags == KB_AUDIO_FLAG_END) { clearRing(); gSession = 0; gWriterPID = 0; goto done; }
     UInt64 host = mach_absolute_time(), playhead = nowFrame(host);
-    // Keep at most 80 ms ahead. After a stall start a fresh 20 ms prebuffer.
-    if (gWriteFrame < playhead + 128 || gWriteFrame > playhead + 3840) {
-        clearRing(); gWriteFrame = playhead + 960;
+    // Keep at most 200 ms ahead to absorb 100 ms tap bursts + jitter.
+    // On underrun, advance the write cursor to a 40 ms prebuffer without wiping valid frames.
+    if (gWriteFrame == 0 || gWriteFrame < playhead) {
+        gWriteFrame = playhead + 1920;
+    } else if (gWriteFrame > playhead + 9600) {
+        clearRing(); gWriteFrame = playhead + 1920;
     }
     UInt64 epoch = atomic_load_explicit(&gEpoch, memory_order_acquire);
     const UInt8 *bytes = CFDataGetBytePtr(data) + 32;
@@ -311,7 +314,7 @@ static OSStatus getProperty(AudioServerPlugInDriverRef d, AudioObjectID o, pid_t
         case KB_AUDIO_WRITE_SELECTOR: { CFDataRef v = CFDataCreate(NULL, NULL, 0); RETURN_VALUE(CFDataRef, v); }
         case KB_AUDIO_STATUS_SELECTOR: {
             const void *keys[] = { CFSTR("protocol"), CFSTR("format"), CFSTR("receiving"), CFSTR("implementationVersion"), CFSTR("driverVersion"), CFSTR("authenticationStage"), CFSTR("authenticationCode"), CFSTR("callerPID") };
-            int implementation = 2, stage = atomic_load(&gAuthStage), code = atomic_load(&gAuthCode), caller = atomic_load(&gAuthPID);
+            int implementation = 3, stage = atomic_load(&gAuthStage), code = atomic_load(&gAuthCode), caller = atomic_load(&gAuthPID);
             CFNumberRef impl = CFNumberCreate(NULL, kCFNumberIntType, &implementation);
             CFNumberRef stageNumber = CFNumberCreate(NULL, kCFNumberIntType, &stage);
             CFNumberRef codeNumber = CFNumberCreate(NULL, kCFNumberIntType, &code);
@@ -319,7 +322,7 @@ static OSStatus getProperty(AudioServerPlugInDriverRef d, AudioObjectID o, pid_t
             int protocol = 1; CFNumberRef version = CFNumberCreate(NULL, kCFNumberIntType, &protocol);
             UInt64 last = atomic_load(&gLastPacket), now = mach_absolute_time();
             bool active = atomic_load(&gEnabled) && last && now >= last && (double)(now - last) < gTicksPerFrame * KB_AUDIO_SAMPLE_RATE / 4;
-            const void *values[] = { version, CFSTR("48000/mono/float32"), active ? kCFBooleanTrue : kCFBooleanFalse, impl, CFSTR("1.6"), stageNumber, codeNumber, callerNumber };
+            const void *values[] = { version, CFSTR("48000/mono/float32"), active ? kCFBooleanTrue : kCFBooleanFalse, impl, CFSTR("1.7"), stageNumber, codeNumber, callerNumber };
             CFDictionaryRef v = CFDictionaryCreate(NULL, keys, values, 8, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
             CFRelease(version); CFRelease(impl); CFRelease(stageNumber); CFRelease(codeNumber); CFRelease(callerNumber); RETURN_VALUE(CFDictionaryRef, v);
         }

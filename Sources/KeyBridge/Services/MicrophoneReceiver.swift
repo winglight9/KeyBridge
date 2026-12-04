@@ -56,7 +56,7 @@ final class MicrophoneReceiver {
     }
     func push(_ pcm: Data, accepted: @escaping () -> Void) {
         lock.lock()
-        guard let token = generation, pending < 3 else { lock.unlock(); return }
+        guard let token = generation, pending < 16 else { lock.unlock(); return }
         pending += 1; lock.unlock()
         queue.async { [self] in
             defer { lock.lock(); pending -= 1; lock.unlock() }

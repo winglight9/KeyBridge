@@ -34,7 +34,7 @@ final class MicrophoneCapture {
     private let lock = NSLock()
     private let conversionQueue = DispatchQueue(label: "org.keybridge.microphone.convert", qos: .userInitiated)
     private let maximumQueuedBuffers = 4
-    private let maximumQueuedFrames = 4
+    private let maximumQueuedFrames = 16
     private var generation = UUID()
     private var active = false
     private var pendingInput: [AVAudioPCMBuffer] = []
