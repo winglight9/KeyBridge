@@ -72,17 +72,27 @@ struct BridgePopover: View {
             Label(store.text("The display mouse stays local and can operate this menu.", "显示器鼠标始终本地可用，可操作此菜单。"), systemImage: "computermouse").font(.caption2).foregroundStyle(.secondary)
             Toggle(isOn: $store.preventAutomaticLock) {
                 HStack(spacing: 5) {
-                    Text(store.text("Prevent automatic lock", "防止自动锁屏"))
+                    Text(store.text("Keep Mac awake while connected", "连接期间防止休眠"))
                     if store.automaticLockPreventionActive {
-                        Image(systemName: "lock.open.fill").foregroundStyle(.green)
+                        Image(systemName: store.automaticLockPreventionMode == .display ? "lock.open.fill" : "bolt.fill")
+                            .foregroundStyle(.green)
                             .accessibilityLabel(store.text("Active", "已生效"))
                     }
                 }
             }.toggleStyle(.switch).font(.caption2)
                 .help(store.text(
-                    "Keeps the display awake while connected. Manual lock, closing the lid, or sleep still pauses forwarding.",
-                    "连接期间保持显示器唤醒。手动锁屏、合上屏幕或进入睡眠时仍会暂停转发。"
+                    "Prevents system sleep while connected while still allowing the display to turn off. Disable password-on-display-sleep in System Settings to avoid the login screen, or enable keeping the display awake below.",
+                    "连接期间阻止本机休眠，但允许按系统设置自动关闭屏幕。若不想熄屏后出现登录框，请在系统设置关闭「关闭显示器后需要密码」，或开启下方保持屏幕常亮。"
                 ))
+            if store.preventAutomaticLock {
+                Toggle(isOn: $store.keepDisplayAwake) {
+                    Text(store.text("Also keep display awake (prevent screen lock)", "同时保持屏幕常亮（防止熄屏后锁屏）"))
+                }.toggleStyle(.switch).font(.caption2).padding(.leading, 14)
+                    .help(store.text(
+                        "Prevents the display from turning off so macOS does not lock the screen. Manual lock, closing the lid, or sleep still pauses forwarding.",
+                        "阻止显示器自动关闭，避免触发系统的熄屏锁屏。手动锁屏、合上屏幕或进入睡眠时仍会暂停转发。"
+                    ))
+            }
             if !store.automaticLockPreventionError.isEmpty {
                 Text(store.localizedDetail(store.automaticLockPreventionError))
                     .font(.caption2).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)

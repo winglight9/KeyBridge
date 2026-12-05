@@ -40,7 +40,14 @@ final class BridgeStore: ObservableObject {
             refreshAutomaticLockPrevention()
         }
     }
+    @Published var keepDisplayAwake = UserDefaults.standard.bool(forKey:"keep-display-awake") {
+        didSet {
+            UserDefaults.standard.set(keepDisplayAwake, forKey:"keep-display-awake")
+            refreshAutomaticLockPrevention()
+        }
+    }
     @Published private(set) var automaticLockPreventionActive = false
+    @Published private(set) var automaticLockPreventionMode: AwakeAssertionMode = .off
     @Published private(set) var automaticLockPreventionError = ""
     @Published private(set) var microphoneSetupMessage = ""
     private var microphoneNeedsConnection = false
@@ -94,7 +101,7 @@ final class BridgeStore: ObservableObject {
     private let capture = DeviceEventCapture()
     private let injector = InputInjector()
     private let automaticLockPrevention = AutomaticLockPrevention()
-    private var automaticLockPreventionRequest: Bool?
+    private var automaticLockPreventionRequest: AwakeAssertionMode?
     private var vault: IdentityVault?
     private var transport: BridgeTransport?
     private var link: DataLink?
@@ -642,13 +649,21 @@ final class BridgeStore: ObservableObject {
         }
     }
     private func refreshAutomaticLockPrevention() {
-        let shouldBeActive = preventAutomaticLock && ready && (phase == .connected || phase == .unstable)
-        if shouldBeActive != automaticLockPreventionRequest {
-            automaticLockPreventionRequest = shouldBeActive
-            automaticLockPrevention.setActive(shouldBeActive)
+        let targetMode: AwakeAssertionMode
+        if preventAutomaticLock && ready && (phase == .connected || phase == .unstable) {
+            targetMode = keepDisplayAwake ? .display : .systemOnly
+        } else {
+            targetMode = .off
+        }
+        if targetMode != automaticLockPreventionRequest {
+            automaticLockPreventionRequest = targetMode
+            automaticLockPrevention.setMode(targetMode)
         }
         if automaticLockPreventionActive != automaticLockPrevention.isActive {
             automaticLockPreventionActive = automaticLockPrevention.isActive
+        }
+        if automaticLockPreventionMode != automaticLockPrevention.activeMode {
+            automaticLockPreventionMode = automaticLockPrevention.activeMode
         }
         if automaticLockPreventionError != automaticLockPrevention.lastError {
             automaticLockPreventionError = automaticLockPrevention.lastError
@@ -969,9 +984,10 @@ final class BridgeStore: ObservableObject {
         stopped = true
         heartbeat?.invalidate()
         heartbeat = nil
-        automaticLockPrevention.setActive(false)
-        automaticLockPreventionRequest = false
+        automaticLockPrevention.setMode(.off)
+        automaticLockPreventionRequest = .off
         automaticLockPreventionActive = false
+        automaticLockPreventionMode = .off
         disconnect("App stopped")
         transport?.stop()
     }
