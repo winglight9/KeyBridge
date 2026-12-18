@@ -6,13 +6,15 @@ struct KBAudioWriter { AudioObjectID device; uint64_t session, sequence; };
 static OSStatus sendPacket(KBAudioWriter *w, const float *samples, uint32_t frames, uint32_t flags) {
     if (!w || frames > KB_AUDIO_MAX_PACKET_FRAMES || (frames && !samples)) return kAudioHardwareIllegalOperationError;
     uint8_t bytes[32 + KB_AUDIO_MAX_PACKET_FRAMES * sizeof(float)];
-    KBAudioPacketHeader header = {KB_AUDIO_MAGIC, KB_AUDIO_PROTOCOL_VERSION, w->session, w->sequence++, frames, flags};
+    KBAudioPacketHeader header = {KB_AUDIO_MAGIC, KB_AUDIO_PROTOCOL_VERSION, w->session, w->sequence, frames, flags};
     memcpy(bytes, &header, sizeof(header)); if (frames) memcpy(bytes + 32, samples, frames * sizeof(float));
     CFDataRef data = CFDataCreate(NULL, bytes, 32 + frames * sizeof(float));
     if (!data) return kAudioHardwareUnspecifiedError;
     AudioObjectPropertyAddress property = {KB_AUDIO_WRITE_SELECTOR, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
     OSStatus status = AudioObjectSetPropertyData(w->device, &property, 0, NULL, sizeof(data), &data);
-    CFRelease(data); return status;
+    CFRelease(data);
+    if (status == noErr) w->sequence++;
+    return status;
 }
 OSStatus KBAudioWriterOpen(KBAudioWriter **out) {
     if (!out) return kAudioHardwareIllegalOperationError; *out = NULL;

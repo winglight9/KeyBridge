@@ -36,7 +36,8 @@ struct WiredSystemSnapshot {
         var result = Set<String>(), current = first
         while let item = current {
             defer { current = item.pointee.ifa_next }
-            guard let address = item.pointee.ifa_addr, item.pointee.ifa_flags & UInt32(IFF_UP) != 0 else { continue }
+            let requiredFlags = UInt32(IFF_UP | IFF_RUNNING)
+            guard let address = item.pointee.ifa_addr, item.pointee.ifa_flags & requiredFlags == requiredFlags else { continue }
             let family = Int32(address.pointee.sa_family)
             if family == AF_INET {
                 let ipv4 = UnsafeRawPointer(address).assumingMemoryBound(to: sockaddr_in.self).pointee.sin_addr.s_addr

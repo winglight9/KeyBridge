@@ -70,7 +70,9 @@ final class KeyBridgeDelegate: NSObject, NSApplicationDelegate {
         guard let button = item?.button else { return }
         NSApp.activate(ignoringOtherApps:true)
         popover.show(relativeTo:button.bounds,of:button,preferredEdge:.minY)
-        DispatchQueue.main.asyncAfter(deadline:.now()+0.5) { [weak self] in self?.saveInterfaceSnapshot() }
+        if ProcessInfo.processInfo.environment["KEYBRIDGE_SAVE_SNAPSHOT"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.5) { [weak self] in self?.saveInterfaceSnapshot() }
+        }
     }
     private func saveInterfaceSnapshot() {
         guard let view = popover.contentViewController?.view,

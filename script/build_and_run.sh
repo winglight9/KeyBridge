@@ -7,10 +7,11 @@ cd "$KEYBRIDGE_ROOT"
 source "$KEYBRIDGE_ROOT/script/toolchain_env.sh"
 KEYBRIDGE_APP="$KEYBRIDGE_ROOT/outputs/KeyBridge.app"
 if [[ "$KEYBRIDGE_MODE" != "--build-only" ]]; then
-  pkill -x KeyBridge >/dev/null 2>&1 || true
+  pkill -u "$(id -u)" -x KeyBridge >/dev/null 2>&1 || true
 fi
 swift build ${KEYBRIDGE_SWIFT_FLAGS[@]+"${KEYBRIDGE_SWIFT_FLAGS[@]}"} -c "$KEYBRIDGE_CONFIGURATION" --product KeyBridge
 KEYBRIDGE_BINARY="$(swift build ${KEYBRIDGE_SWIFT_FLAGS[@]+"${KEYBRIDGE_SWIFT_FLAGS[@]}"} -c "$KEYBRIDGE_CONFIGURATION" --show-bin-path)/KeyBridge"
+rm -rf "$KEYBRIDGE_APP"
 mkdir -p "$KEYBRIDGE_APP/Contents/MacOS" "$KEYBRIDGE_APP/Contents/Resources/en.lproj" "$KEYBRIDGE_APP/Contents/Resources/zh-Hans.lproj"
 cp "$KEYBRIDGE_BINARY" "$KEYBRIDGE_APP/Contents/MacOS/KeyBridge"
 cp "$KEYBRIDGE_ROOT/Assets/Brand/AppIcon.icns" "$KEYBRIDGE_ROOT/Assets/Brand/MenuBar.pdf" "$KEYBRIDGE_ROOT/Assets/Brand/MenuBarActive.pdf" "$KEYBRIDGE_APP/Contents/Resources/"
@@ -26,8 +27,8 @@ cat > "$KEYBRIDGE_APP/Contents/Info.plist" <<'PLIST'
 <key>CFBundleDisplayName</key><string>KeyBridge</string>
 <key>CFBundleIconFile</key><string>KeyBridgeAppIcon.icns</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>1.7.1</string>
-<key>CFBundleVersion</key><string>12</string>
+<key>CFBundleShortVersionString</key><string>1.7.2</string>
+<key>CFBundleVersion</key><string>13</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSPrincipalClass</key><string>NSApplication</string>
 <key>LSUIElement</key><true/>
@@ -48,8 +49,8 @@ cat > "$KEYBRIDGE_APP/Contents/Resources/zh-Hans.lproj/InfoPlist.strings" <<'STR
 "NSLocalNetworkUsageDescription" = "通过雷雳直连线发现并连接另一台 Mac。";
 STRINGS
 # Bundle the optional receiver installer; it is never run by the build or app startup.
-"$KEYBRIDGE_ROOT/script/build_audio_driver.sh" >/dev/null
-cp "$KEYBRIDGE_ROOT/outputs/audio-driver/KeyBridge-Microphone.pkg" "$KEYBRIDGE_APP/Contents/Resources/KeyBridge-Microphone.pkg"
+KEYBRIDGE_AUDIO_PKG="$(KEYBRIDGE_SIGN_IDENTITY="${KEYBRIDGE_SIGN_IDENTITY:-}" "$KEYBRIDGE_ROOT/script/build_audio_driver.sh" | tail -n 1)"
+cp "$KEYBRIDGE_AUDIO_PKG" "$KEYBRIDGE_APP/Contents/Resources/KeyBridge-Microphone.pkg"
 if [[ -n "${KEYBRIDGE_SIGN_IDENTITY:-}" ]]; then
   /usr/bin/codesign --force --sign "$KEYBRIDGE_SIGN_IDENTITY" --options runtime --timestamp=none --entitlements "$KEYBRIDGE_ROOT/Assets/KeyBridge.entitlements" "$KEYBRIDGE_APP"
 else
@@ -58,7 +59,7 @@ fi
 case "$KEYBRIDGE_MODE" in
   --build-only) printf '%s\n' "$KEYBRIDGE_APP" ;;
   run) /usr/bin/open -n "$KEYBRIDGE_APP" ;;
-  --verify) /usr/bin/open -n "$KEYBRIDGE_APP"; sleep 1; pgrep -x KeyBridge ;;
+  --verify) /usr/bin/open -n "$KEYBRIDGE_APP"; sleep 1; pgrep -u "$(id -u)" -x KeyBridge ;;
   --debug) /usr/bin/lldb -- "$KEYBRIDGE_APP/Contents/MacOS/KeyBridge" ;;
   --logs) /usr/bin/open -n "$KEYBRIDGE_APP"; /usr/bin/log stream --info --style compact --predicate 'process == "KeyBridge"' ;;
   --telemetry) /usr/bin/open -n "$KEYBRIDGE_APP"; /usr/bin/log stream --info --style compact --predicate 'subsystem == "org.keybridge.app"' ;;

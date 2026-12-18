@@ -1,56 +1,36 @@
 import Foundation
 import IOKit.pwr_mgt
 
-enum AwakeAssertionMode: String {
-    case off
-    case systemOnly
-    case display
-}
-
-/// Holds a power assertion while KeyBridge is connected.
-/// `.systemOnly` keeps the Mac awake without blocking display sleep; `.display` also keeps the display awake.
-/// Neither mode unlocks the Mac or overrides an explicit lock, lid close, or sleep.
+/// Holds a system-sleep power assertion while KeyBridge is connected.
+/// Keeps the Mac awake without blocking the screen saver or display sleep,
+/// and never unlocks the Mac or overrides an explicit lock, lid close, or sleep.
 final class AutomaticLockPrevention {
     private var assertionID: IOPMAssertionID = 0
-    private(set) var activeMode: AwakeAssertionMode = .off
-    var isActive: Bool { activeMode != .off }
+    private(set) var isActive = false
     private(set) var lastError = ""
 
     @discardableResult
-    func setMode(_ mode: AwakeAssertionMode) -> Bool {
-        if mode == activeMode {
+    func setActive(_ active: Bool) -> Bool {
+        if active == isActive {
             return true
         }
 
-        if activeMode != .off {
+        if isActive {
             IOPMAssertionRelease(assertionID)
             assertionID = 0
-            activeMode = .off
+            isActive = false
         }
 
-        guard mode != .off else {
+        guard active else {
             lastError = ""
             return true
         }
 
-        let assertionType: String
-        let reason: String
-        switch mode {
-        case .off:
-            return true
-        case .systemOnly:
-            assertionType = kIOPMAssertPreventUserIdleSystemSleep
-            reason = "KeyBridge keeps the connected Mac awake while allowing display sleep"
-        case .display:
-            assertionType = kIOPMAssertPreventUserIdleDisplaySleep
-            reason = "KeyBridge keeps the connected display awake"
-        }
-
         var identifier: IOPMAssertionID = 0
         let result = IOPMAssertionCreateWithName(
-            assertionType as CFString,
+            kIOPMAssertPreventUserIdleSystemSleep as CFString,
             IOPMAssertionLevel(kIOPMAssertionLevelOn),
-            reason as CFString,
+            "KeyBridge keeps the connected Mac awake while allowing screen saver and display sleep" as CFString,
             &identifier
         )
         guard result == kIOReturnSuccess else {
@@ -58,13 +38,13 @@ final class AutomaticLockPrevention {
             return false
         }
         assertionID = identifier
-        activeMode = mode
+        isActive = true
         lastError = ""
         return true
     }
 
     deinit {
-        if activeMode != .off {
+        if isActive {
             IOPMAssertionRelease(assertionID)
         }
     }

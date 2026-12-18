@@ -40,14 +40,7 @@ final class BridgeStore: ObservableObject {
             refreshAutomaticLockPrevention()
         }
     }
-    @Published var keepDisplayAwake = UserDefaults.standard.bool(forKey:"keep-display-awake") {
-        didSet {
-            UserDefaults.standard.set(keepDisplayAwake, forKey:"keep-display-awake")
-            refreshAutomaticLockPrevention()
-        }
-    }
     @Published private(set) var automaticLockPreventionActive = false
-    @Published private(set) var automaticLockPreventionMode: AwakeAssertionMode = .off
     @Published private(set) var automaticLockPreventionError = ""
     @Published private(set) var microphoneSetupMessage = ""
     private var microphoneNeedsConnection = false
@@ -101,7 +94,7 @@ final class BridgeStore: ObservableObject {
     private let capture = DeviceEventCapture()
     private let injector = InputInjector()
     private let automaticLockPrevention = AutomaticLockPrevention()
-    private var automaticLockPreventionRequest: AwakeAssertionMode?
+    private var automaticLockPreventionRequest: Bool?
     private var vault: IdentityVault?
     private var transport: BridgeTransport?
     private var link: DataLink?
@@ -131,13 +124,16 @@ final class BridgeStore: ObservableObject {
     private var pendingIntent: String?
     private var requestedDiscovery: String?
     private var generation = UUID()
-    private var observers: [NSObjectProtocol] = []
+    private var workspaceObservers: [NSObjectProtocol] = []
+    private var notificationObservers: [NSObjectProtocol] = []
+    private var peerIdentityReceived = false
     private var stopped = false
     private var reconnectRequested = false
     private var startupReconnect = false
     private var startupReconnectScheduled = false
 
     init(initialMode: LinkMode? = nil) {
+        UserDefaults.standard.removeObject(forKey: "keep-display-awake")
         sessionInactive = Self.sessionIsLocked
         language = UserDefaults.standard.string(forKey: "language") ?? (Locale.preferredLanguages.first?.hasPrefix("zh") == true ? "zh" : "en")
         let endpoints = HIDCatalog.scan()
@@ -149,11 +145,17 @@ final class BridgeStore: ObservableObject {
         requestedDiscovery = UserDefaults.standard.string(forKey:"last-discovery." + mode.rawValue)
         reconnectRequested = requestedDiscovery != nil; startupReconnect = reconnectRequested
         pendingIntent = reconnectRequested ? "connect" : nil
-        capture.onFailure = { [weak self] text in
+        capture.onFailure = { [weak self] reason, text in
             guard let self else { return }
-            self.suspendForwardingForLink()
-            self.phase = .unstable
-            self.error = text
+            switch reason {
+            case .linkTimeout:
+                self.suspendForwardingForLink()
+                self.phase = .unstable
+                self.error = text
+            case .emergencyReturn, .tapDisabled:
+                self.stopForwarding()
+                self.error = text
+            }
         }
         microphoneReceiver.onFailure = { [weak self] stream, reason in
             guard let self, self.incomingMicrophone == stream else { return }
@@ -162,12 +164,12 @@ final class BridgeStore: ObservableObject {
         heartbeat = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in self?.tick() }
         heartbeat?.tolerance = 0
         if let heartbeat { RunLoop.main.add(heartbeat, forMode: .common) }
-        observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+        workspaceObservers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
             self.reconnectAfterWake = self.requestedDiscovery != nil
             self.disconnect("Mac is sleeping")
         })
-        observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+        workspaceObservers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self, self.reconnectAfterWake, self.requestedDiscovery != nil else { return }
             self.reconnectAfterWake = false
             self.reconnectRequested = true
@@ -175,23 +177,23 @@ final class BridgeStore: ObservableObject {
             self.pendingIntent = "connect"
             self.startTransport()
         })
-        observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in
+        workspaceObservers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
             self.screenAsleep = true; self.refreshSessionSuspension()
         })
-        observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
+        workspaceObservers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
             self.screenAsleep = false; self.refreshSessionSuspension()
         })
-        observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.sessionDidResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+        workspaceObservers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.sessionDidResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
             self.sessionInactive = true; self.refreshSessionSuspension()
         })
-        observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.sessionDidBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+        workspaceObservers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.sessionDidBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
             self.sessionInactive = false; self.refreshSessionSuspension()
         })
-        observers.append(NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in self?.shutdown() })
+        notificationObservers.append(NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in self?.shutdown() })
         prepareIdentity()
     }
     private func prepareIdentity() {
@@ -326,6 +328,7 @@ final class BridgeStore: ObservableObject {
         if continueMicrophoneSetup { waitForMicrophoneConnection() }
         self.link?.onClosed = nil; self.link?.close("New connection")
         stopLocalInput(); self.link = link; phase = .connecting; error = ""; pairingCode = ""; localPairApproved = false
+        peerIdentityReceived = false
         connectionBegan = ProcessInfo.processInfo.systemUptime
         refreshIdentity()
         let session = SecureSession(identity: local, signingKey: vault.signingKey, pin: { vault.pinned($0) })
@@ -335,13 +338,13 @@ final class BridgeStore: ObservableObject {
         link.onClosed = { [weak self, weak link] reason in
             guard let self, self.link === link else { return }; self.disconnect(reason)
         }
-        session.onPairing = { [weak self] identity, code, changed in
-            guard let self else { return }
+        session.onPairing = { [weak self, weak session] identity, code, changed in
+            guard let self, let session, self.session === session else { return }
             self.peer = identity; self.pairingCode = code; self.identityChanged = changed; self.phase = .pairing
             self.connectionBegan = ProcessInfo.processInfo.systemUptime // allow time to change monitor input and approve both Macs
         }
-        session.onReady = { [weak self] identity, fingerprint in
-            guard let self else { return }
+        session.onReady = { [weak self, weak session] identity, fingerprint in
+            guard let self, let session, self.session === session else { return }
             self.peer = identity; vault.trust(identity.id, fingerprint: fingerprint)
             if let id = (self.transport as? BluetoothTransport)?.rememberName(identity.name) { self.requestedDiscovery = id }
             else if let found = self.discoveries.first(where:{ $0.name == identity.name }) { self.requestedDiscovery = found.id }
@@ -365,19 +368,31 @@ final class BridgeStore: ObservableObject {
             let intent = self.pendingIntent; self.pendingIntent = nil
             if intent == "target" { self.sourceID = self.local.id; self.targetID = identity.id }
             if intent == "source" { self.sourceID = identity.id; self.targetID = self.local.id }
-            if intent == "target" || intent == "source" { self.applySelection() }
-            // Identity envelopes already tolerate optional route/stamp fields, so older peers
-            // can ignore this reconciliation without a wire-protocol change.
-            self.session?.send(Message(.identity, identity: self.local,
-                route: self.savedSelection?.route, stamp: self.savedSelection?.modifiedAt))
-            // Advertise the selection before the receiver sends routeReady. Otherwise a Mac
-            // without a saved selection can discard routeReady before learning its token.
-            if intent != "target", intent != "source", let saved = self.savedSelection {
-                self.acceptRoute(saved.route)
+            if intent == "target" || intent == "source" {
+                // Send identity capabilities before initiating a route so the peer learns
+                // nativeKeyboardVersion/nativeGestureVersion before starting capture.
+                session.send(Message(.identity, identity: self.local))
+                self.applySelection()
+            } else {
+                // Identity envelopes already tolerate optional route/stamp fields, so older peers
+                // can ignore this reconciliation without a wire-protocol change.
+                session.send(Message(.identity, identity: self.local,
+                    route: self.savedSelection?.route, stamp: self.savedSelection?.modifiedAt))
+                // Advertise the selection before the receiver sends routeReady. Otherwise a Mac
+                // without a saved selection can discard routeReady before learning its token.
+                if let saved = self.savedSelection {
+                    self.acceptRoute(saved.route)
+                }
             }
         }
-        session.onMessage = { [weak self] message in self?.receive(message) }
-        session.onFailure = { [weak self] reason in self?.disconnect("Secure connection: " + reason) }
+        session.onMessage = { [weak self, weak session] message in
+            guard let self, let session, self.session === session else { return }
+            self.receive(message)
+        }
+        session.onFailure = { [weak self, weak session] reason in
+            guard let self, let session, self.session === session else { return }
+            self.disconnect("Secure connection: " + reason)
+        }
         session.start()
     }
     func approvePairing() { localPairApproved = true; session?.approve(); detail = text("Waiting for approval on the other Mac", "等待另一台 Mac 确认配对"); connectionBegan = ProcessInfo.processInfo.systemUptime }
@@ -472,10 +487,25 @@ final class BridgeStore: ObservableObject {
              .audioPreparing, .audioActive, .audioPaused, .audioResumed: break
         case .identity:
             guard let identity = message.identity, identity.id == peer?.id else { return }
+            let previousNativeKeyboard = peer?.nativeKeyboardVersion
+            let previousNativeGesture = peer?.nativeGestureVersion
             peer = identity
+            peerIdentityReceived = true
             if let selection = message.route, let revision = message.stamp {
                 receiveSelection(selection, revision: revision)
             }
+            if forwarding, let activeRoute = route, activeRoute.source == local.id, activeRoute.target != local.id {
+                let wantNativeKeyboard = identity.nativeKeyboardVersion == NativeKeyboardEvent.version
+                let hadNativeKeyboard = previousNativeKeyboard == NativeKeyboardEvent.version
+                let wantGestures = gestureForwardingEnabled && identity.nativeGestureVersion == NativeGestureEvent.version
+                let hadGestures = gestureForwardingEnabled && previousNativeGesture == NativeGestureEvent.version
+                if wantNativeKeyboard != hadNativeKeyboard || wantGestures != hadGestures {
+                    forwarding = false
+                    captureStartingToken = nil
+                    startSourceCapture(for: activeRoute)
+                }
+            }
+            advanceMicrophoneSetup()
         case .ping: session?.send(Message(.pong, stamp: message.stamp))
         case .pong:
             if let stamp = message.stamp { latency = max(0, (ProcessInfo.processInfo.systemUptime - stamp) * 1000) }
@@ -504,24 +534,7 @@ final class BridgeStore: ObservableObject {
                 session?.send(Message(.routeActive, route: incoming)); return
             }
             guard captureStartingToken != token else { return }
-            captureStartingToken = token
-            capture.onInput = { [weak self] packet in
-                DispatchQueue.main.async {
-                    guard let self, self.forwarding, self.route?.token == token, self.ready else { return }
-                    self.session?.send(Message(.input, route: incoming, input: packet))
-                }
-            }
-            capture.nativeKeyboardEnabled = peer?.nativeKeyboardVersion == NativeKeyboardEvent.version
-            capture.gesturesEnabled = gestureForwardingEnabled && peer?.nativeGestureVersion == NativeGestureEvent.version
-            capture.start { [weak self] result in
-                guard let self, self.captureStartingToken == token else { return }
-                self.captureStartingToken = nil
-                guard self.route?.token == token, self.ready else { return }
-                switch result {
-                case .success: self.error = ""; self.forwarding = true; self.session?.send(Message(.routeActive, route: incoming)); self.log.info("Input forwarding started")
-                case .failure(let error): self.routeFailed(error.localizedDescription, route: incoming)
-                }
-            }
+            startSourceCapture(for: incoming)
         case .routeActive:
             if message.route == route, route?.target == local.id {
                 error = ""
@@ -550,6 +563,12 @@ final class BridgeStore: ObservableObject {
             guard InputInjector.allowed else { if let route { routeFailed("Accessibility permission was revoked", route: route) }; return }
             injector.apply(packet)
         case .stop:
+            if message.detail == "suspend" {
+                if message.route == nil || message.route?.token == route?.token {
+                    injector.releaseAll()
+                }
+                return
+            }
             forwardingSuspendedForSession = false
             forwardingSuspendedForLink = false
             forwardingSuspendedRoute = nil
@@ -557,6 +576,31 @@ final class BridgeStore: ObservableObject {
             rememberSelection(Route(source: sourceID, target: sourceID))
         case .approved: break
         }
+    }
+    private func startSourceCapture(for incoming: Route) {
+        let token = incoming.token
+        captureStartingToken = token
+        let nativeKeyboardEnabled = peer?.nativeKeyboardVersion == NativeKeyboardEvent.version
+        let gesturesEnabled = gestureForwardingEnabled && peer?.nativeGestureVersion == NativeGestureEvent.version
+        capture.start(
+            gesturesEnabled: gesturesEnabled,
+            nativeKeyboardEnabled: nativeKeyboardEnabled,
+            onInput: { [weak self] packet in
+                DispatchQueue.main.async {
+                    guard let self, self.forwarding, self.route?.token == token, self.ready else { return }
+                    self.session?.send(Message(.input, route: incoming, input: packet))
+                }
+            },
+            completion: { [weak self] result in
+                guard let self, self.captureStartingToken == token else { return }
+                self.captureStartingToken = nil
+                guard self.route?.token == token, self.ready else { return }
+                switch result {
+                case .success: self.error = ""; self.forwarding = true; self.session?.send(Message(.routeActive, route: incoming)); self.log.info("Input forwarding started")
+                case .failure(let error): self.routeFailed(error.localizedDescription, route: incoming)
+                }
+            }
+        )
     }
     private func routeFailed(_ reason: String, route: Route) {
         forwardingSuspendedForSession = false
@@ -574,15 +618,22 @@ final class BridgeStore: ObservableObject {
         session?.send(Message(.stop))
     }
     private func stopLocalInput() { captureStartingToken = nil; capture.stop(); injector.releaseAll(); forwarding = false }
-    func disconnect(_ reason: String = "Disconnected") {
+    func disconnect(_ reason: String? = nil) {
+        let userInitiated = reason == nil
+        let displayReason = reason ?? "Disconnected"
+        if userInitiated {
+            requestedDiscovery = nil
+            reconnectAfterWake = false
+        }
         forwardingSuspendedForSession = false
         forwardingSuspendedForLink = false
         forwardingSuspendedRoute = nil
+        peerIdentityReceived = false
         endConnectionActivity()
         stopMicrophone(send: false); stopLocalInput(); route = nil; targetID = sourceID; phase = .disconnected
         reconnectRequested = false; startupReconnect = false
-        session = nil; pairingCode = ""; latency = nil; detail = reason
-        let link = self.link; self.link = nil; link?.onClosed = nil; link?.close(reason)
+        session = nil; pairingCode = ""; latency = nil; detail = displayReason
+        let link = self.link; self.link = nil; link?.onClosed = nil; link?.close(displayReason)
         peer = nil; sourceID = local.id; targetID = local.id
         log.info("Direct connection closed; local input restored")
     }
@@ -649,21 +700,13 @@ final class BridgeStore: ObservableObject {
         }
     }
     private func refreshAutomaticLockPrevention() {
-        let targetMode: AwakeAssertionMode
-        if preventAutomaticLock && ready && (phase == .connected || phase == .unstable) {
-            targetMode = keepDisplayAwake ? .display : .systemOnly
-        } else {
-            targetMode = .off
-        }
-        if targetMode != automaticLockPreventionRequest {
-            automaticLockPreventionRequest = targetMode
-            automaticLockPrevention.setMode(targetMode)
+        let shouldPrevent = preventAutomaticLock && ready && (phase == .connected || phase == .unstable)
+        if shouldPrevent != automaticLockPreventionRequest {
+            automaticLockPreventionRequest = shouldPrevent
+            automaticLockPrevention.setActive(shouldPrevent)
         }
         if automaticLockPreventionActive != automaticLockPrevention.isActive {
             automaticLockPreventionActive = automaticLockPrevention.isActive
-        }
-        if automaticLockPreventionMode != automaticLockPrevention.activeMode {
-            automaticLockPreventionMode = automaticLockPrevention.activeMode
         }
         if automaticLockPreventionError != automaticLockPrevention.lastError {
             automaticLockPreventionError = automaticLockPrevention.lastError
@@ -685,7 +728,11 @@ final class BridgeStore: ObservableObject {
         let updated = DeviceIdentity(id: local.id, name: IdentityVault.networkName,
             keyboard: keyboard, trackpad: trackpad, canReceive: receivePermission)
         if updated != local { local = updated; session?.send(Message(.identity, identity: updated)) }
-        if forwarding, route?.source == local.id, !inputPermission { stopForwarding(); error = "Input Monitoring permission was revoked" }
+        if forwarding, route?.source == local.id, !inputPermission {
+            stopForwarding(); error = "Input Monitoring permission was revoked"
+        } else if forwarding, !receivePermission {
+            stopForwarding(); error = "Accessibility permission was revoked"
+        }
         if !microphoneProbePending {
             microphoneProbePending = true
             DispatchQueue.global(qos:.utility).async { [weak self] in
@@ -728,7 +775,7 @@ final class BridgeStore: ObservableObject {
         microphoneSetupMessage = text("Connect and pair the other Mac; microphone setup will continue automatically.", "请连接并配对另一台 Mac，就绪后会自动继续准备麦克风。")
     }
     private func advanceMicrophoneSetup() {
-        if microphoneNeedsConnection, ready, phase == .connected {
+        if microphoneNeedsConnection, ready, phase == .connected, peerIdentityReceived {
             microphoneNeedsConnection = false; microphoneState = "off"; setMicrophoneEnabled(true); return
         }
         if incomingMicrophone != nil, microphoneState == "waiting", !receiverStarting {
@@ -942,6 +989,9 @@ final class BridgeStore: ObservableObject {
         if let activeRoute = route, activeRoute.source != activeRoute.target {
             forwardingSuspendedRoute = activeRoute
             forwardingSuspendedForSession = true
+            if activeRoute.source == local.id {
+                session?.send(Message(.stop, route: activeRoute, detail: "suspend"))
+            }
             stopLocalInput()
         }
     }
@@ -949,6 +999,9 @@ final class BridgeStore: ObservableObject {
         if let activeRoute = route, activeRoute.source != activeRoute.target {
             forwardingSuspendedRoute = activeRoute
             forwardingSuspendedForLink = true
+            if activeRoute.source == local.id {
+                session?.send(Message(.stop, route: activeRoute, detail: "suspend"))
+            }
             stopLocalInput()
         }
         if heartbeatUnansweredSince == nil {
@@ -973,24 +1026,45 @@ final class BridgeStore: ObservableObject {
         InputInjector.requestPermission()
         NSWorkspace.shared.open(URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
     }
-    func forgetPairing() { disconnect("Pairing cleared"); vault?.forgetPeers() }
+    func forgetPairing() {
+        requestedDiscovery = nil
+        reconnectAfterWake = false
+        savedSelection = nil
+        let defaults = UserDefaults.standard
+        defaults.removeObject(forKey: "last-discovery.wired")
+        defaults.removeObject(forKey: "last-discovery.bluetooth")
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("route-selection.") {
+            defaults.removeObject(forKey: key)
+        }
+        disconnect("Pairing cleared")
+        vault?.forgetPeers()
+    }
     func copyDiagnostics() {
-        Diagnostics.write(store:self)
-        if let text = try? String(contentsOf:Diagnostics.statusFile,encoding:.utf8) {
+        if let text = Diagnostics.jsonString(store: self) {
             NSPasteboard.general.clearContents(); NSPasteboard.general.setString(text,forType:.string)
         }
     }
+    private func removeObservers() {
+        for observer in workspaceObservers {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+        }
+        workspaceObservers.removeAll()
+        for observer in notificationObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        notificationObservers.removeAll()
+    }
     func shutdown() {
         stopped = true
+        removeObservers()
         heartbeat?.invalidate()
         heartbeat = nil
-        automaticLockPrevention.setMode(.off)
-        automaticLockPreventionRequest = .off
+        automaticLockPrevention.setActive(false)
+        automaticLockPreventionRequest = false
         automaticLockPreventionActive = false
-        automaticLockPreventionMode = .off
         disconnect("App stopped")
         transport?.stop()
     }
     func quit() { shutdown(); NSApp.terminate(nil) }
-    deinit { heartbeat?.invalidate(); capture.stop() }
+    deinit { removeObservers(); heartbeat?.invalidate(); capture.stop() }
 }

@@ -19,7 +19,8 @@ enum CompactInput {
         append(sequence, to:&data)
         var uuid = id.uuid; withUnsafeBytes(of:&uuid) { data.append(contentsOf:$0) }
         data.append([InputPacket.Kind.key,.move,.button,.scroll].firstIndex(of: input.kind).map(UInt8.init)!)
-        data.append(UInt8(input.code)); data.append((input.down ? 1 : 0) | (input.isRepeat ? 2 : 0))
+        guard let code = UInt8(exactly: input.code) else { throw BridgeError.invalid("Invalid input code") }
+        data.append(code); data.append((input.down ? 1 : 0) | (input.isRepeat ? 2 : 0))
         append(UInt32(truncatingIfNeeded:input.flags),to:&data)
         append(Float(input.dx).bitPattern,to:&data); append(Float(input.dy).bitPattern,to:&data)
         return data

@@ -9,6 +9,7 @@ final class InputInjector {
     private var scrollX = 0.0, scrollY = 0.0
     private var lastClick = 0.0
     private var lastPoint = CGPoint.zero
+    private var lastButton: Int32?
     private var clickCount: Int64 = 1
     private var flags = CGEventFlags()
     private var lastNativeKeys: [Int:CGEvent] = [:]
@@ -49,11 +50,12 @@ final class InputInjector {
             post(event, at: .cghidEventTap)
         case .button:
             let point = currentPointer()
+            let button = Int32(packet.code)
             let type: CGEventType = packet.code == 1 ? (packet.down ? .rightMouseDown : .rightMouseUp) : (packet.down ? .leftMouseDown : .leftMouseUp)
             if packet.down {
                 let now = ProcessInfo.processInfo.systemUptime
-                clickCount = now - lastClick < NSEvent.doubleClickInterval && hypot(point.x-lastPoint.x, point.y-lastPoint.y) < 5 ? min(3, clickCount + 1) : 1
-                lastClick = now; lastPoint = point; buttons.insert(packet.code)
+                clickCount = lastButton == button && now - lastClick < NSEvent.doubleClickInterval && hypot(point.x-lastPoint.x, point.y-lastPoint.y) < 5 ? min(3, clickCount + 1) : 1
+                lastClick = now; lastPoint = point; lastButton = button; buttons.insert(packet.code)
             } else { buttons.remove(packet.code) }
             let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: packet.code == 1 ? .right : .left)
             event?.flags = flags; event?.setIntegerValueField(.mouseEventClickState, value: clickCount); post(event, at: .cghidEventTap)
@@ -99,6 +101,7 @@ final class InputInjector {
         for key in keys.sorted() { apply(InputPacket(.key, code: key, down: false)) }
         for button in buttons.sorted() { apply(InputPacket(.button, code: button, down: false)) }
         keys.removeAll(); buttons.removeAll(); scrollX = 0; scrollY = 0; flags = []
+        lastButton = nil; clickCount = 1
         cursor = nil; postedPositions.removeAll(); lastMoveAt = 0
     }
     /// Mark every replay, including releases, before it reaches other event taps.

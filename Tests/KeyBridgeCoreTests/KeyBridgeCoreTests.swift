@@ -265,6 +265,96 @@ final class KeyBridgeCoreTests {
         checkFalse(InputPacket(.move,dy:100_000).isValid)
         checkFalse(InputPacket(.key,code:999).isValid)
         checkFalse(InputPacket(.button,code:7).isValid)
+        checkFalse(InputPacket(.move,code:-1).isValid)
+        checkFalse(InputPacket(.move,code:256).isValid)
+        checkFalse(InputPacket(.move,code:1).isValid)
+        checkFalse(InputPacket(.scroll,code:-1).isValid)
+        checkFalse(InputPacket(.scroll,code:300).isValid)
+        checkTrue(InputPacket(.move,code:0,dx:5,dy:-3).isValid)
+        checkTrue(InputPacket(.scroll,code:0,dx:0,dy:2).isValid)
+    }
+    func testSigningKeySubstitutionChangesPairingCodeAndBreaksKeys() throws {
+        struct WireHelloBody: Codable {
+            var version: Int
+            var identity: DeviceIdentity
+            var ephemeral: Data
+            var signing: Data
+            var nonce: Data
+        }
+        struct WireHello: Codable { var body: WireHelloBody; var signature: Data }
+        let encoder = JSONEncoder(); encoder.outputFormatting = .sortedKeys
+        let decoder = JSONDecoder()
+
+        var codesDiffered = false
+        for _ in 0..<2 {
+            let pair = PairHarness()
+            pair.a.start(); pair.b.start()
+            guard pair.queue.count == 2 else { checkTrue(false); return }
+            let helloFromA = pair.queue.removeFirst().1
+            let helloFromB = pair.queue.removeFirst().1
+            var forged = try decoder.decode(WireHello.self, from: Data(helloFromA.dropFirst()))
+            let malloryKey = Curve25519.Signing.PrivateKey()
+            forged.body.signing = malloryKey.publicKey.rawRepresentation
+            forged.signature = try malloryKey.signature(for: encoder.encode(forged.body))
+            let forgedWire = Data([1]) + (try encoder.encode(forged))
+
+            pair.a.receive(helloFromB)
+            pair.b.receive(forgedWire)
+            checkEqual(pair.codes.count, 2)
+            if pair.codes.count == 2 && pair.codes[0] != pair.codes[1] { codesDiffered = true }
+
+            // Even if both approve, derived session keys must not match.
+            pair.a.approve(); pair.b.approve(); pair.pump()
+            checkFalse(pair.a.ready)
+            checkFalse(pair.b.ready)
+            checkGreaterThan(pair.failures.count, 0)
+            if codesDiffered { break }
+        }
+        checkTrue(codesDiffered)
+    }
+    func testCompactInputRejectsOutOfRangeCodesWithoutTrapping() {
+        let pair1 = PairHarness(); pair1.paired()
+        pair1.a.send(Message(.input, route: Route(source: "A", target: "B"), input: InputPacket(.move, code: 300, dx: 1, dy: 1)))
+        checkFalse(pair1.a.ready); checkTrue(pair1.receivedB.isEmpty); checkEqual(pair1.failures.count, 1)
+
+        let pair2 = PairHarness(); pair2.paired()
+        pair2.a.send(Message(.input, route: Route(source: "A", target: "B"), input: InputPacket(.scroll, code: -1, dx: 0, dy: 1)))
+        checkFalse(pair2.a.ready); checkTrue(pair2.receivedB.isEmpty); checkEqual(pair2.failures.count, 1)
+    }
+    func testIdentityBoundsAndGestureNegotiation() {
+        // Oversized identity.id in Hello must be rejected.
+        var failures: [String] = []
+        var wireFromBad: [Data] = []
+        let bad = SecureSession(identity: DeviceIdentity(id: String(repeating: "x", count: 129), name: "Bad.local", keyboard: true, trackpad: true, canReceive: true), signingKey: .init(), pin: { _ in nil })
+        let good = SecureSession(identity: DeviceIdentity(id: "B", name: "B.local", keyboard: true, trackpad: true, canReceive: true), signingKey: .init(), pin: { _ in nil })
+        bad.sendWire = { wireFromBad.append($0) }
+        good.onFailure = { failures.append($0) }
+        bad.start(); good.start()
+        if let hello = wireFromBad.first { good.receive(hello) }
+        checkEqual(failures.count, 1)
+
+        // Post-handshake .identity update with name > 255 bytes must fail session.
+        let pair = PairHarness(); pair.paired()
+        pair.a.send(Message(.identity, identity: DeviceIdentity(id: "A", name: String(repeating: "n", count: 256), keyboard: true, trackpad: true, canReceive: true)))
+        pair.pump()
+        checkFalse(pair.b.ready); checkEqual(pair.failures.count, 1)
+
+        // .gesture must not be sent when peer does not advertise nativeGestureVersion.
+        var queue: [(Bool, Data)] = []
+        var receivedLegacy: [Message] = []
+        let modern = SecureSession(identity: DeviceIdentity(id: "M", name: "M.local", keyboard: true, trackpad: true, canReceive: true, nativeGestureVersion: NativeGestureEvent.version), signingKey: .init(), pin: { _ in nil })
+        let legacy = SecureSession(identity: DeviceIdentity(id: "L", name: "L.local", keyboard: true, trackpad: true, canReceive: true, nativeGestureVersion: nil), signingKey: .init(), pin: { _ in nil })
+        modern.sendWire = { queue.append((true, $0)) }
+        legacy.sendWire = { queue.append((false, $0)) }
+        legacy.onMessage = { receivedLegacy.append($0) }
+        modern.start(); legacy.start()
+        while !queue.isEmpty { let (fromM, data) = queue.removeFirst(); if fromM { legacy.receive(data) } else { modern.receive(data) } }
+        modern.approve(); legacy.approve()
+        while !queue.isEmpty { let (fromM, data) = queue.removeFirst(); if fromM { legacy.receive(data) } else { modern.receive(data) } }
+        checkTrue(modern.ready); checkTrue(legacy.ready)
+        let packet = NativeGestureEvent.encode(nativeGesture())!
+        modern.send(Message(.input, route: Route(source: "M", target: "L"), input: packet))
+        checkTrue(queue.isEmpty); checkTrue(receivedLegacy.isEmpty)
     }
 }
 
@@ -295,6 +385,9 @@ struct KeyBridgeCheckRunner {
         run("testNativeGestureRejectsOtherQuartzEventsAndUnboundedData") { tests.testNativeGestureRejectsOtherQuartzEventsAndUnboundedData() }
         run("testNativeGestureReplayMarkerAndCancellation") { tests.testNativeGestureReplayMarkerAndCancellation() }
         run("testLegacyPeerDoesNotAdvertiseNativeGestureSupport") { try tests.testLegacyPeerDoesNotAdvertiseNativeGestureSupport() }
+        run("testSigningKeySubstitutionChangesPairingCodeAndBreaksKeys") { try tests.testSigningKeySubstitutionChangesPairingCodeAndBreaksKeys() }
+        run("testCompactInputRejectsOutOfRangeCodesWithoutTrapping") { tests.testCompactInputRejectsOutOfRangeCodesWithoutTrapping() }
+        run("testIdentityBoundsAndGestureNegotiation") { tests.testIdentityBoundsAndGestureNegotiation() }
         CheckState.failures += runWiredDiagnosticChecks()
         print("Checks complete: \(CheckState.failures) failures")
         exit(CheckState.failures == 0 ? 0 : 1)

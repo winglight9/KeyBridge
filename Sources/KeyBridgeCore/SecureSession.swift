@@ -71,8 +71,16 @@ public final class SecureSession {
             if packet.message.kind == .approved { remoteApproved = true; completeIfReady(); return }
             guard ready else { throw BridgeError.invalid("Pairing approval required") }
             if let input = packet.message.input, !input.isValid { throw BridgeError.invalid("Invalid input event") }
-            if packet.message.kind == .identity, let announced = packet.message.identity,
-               announced.id == peer?.id { peer = announced }
+            if packet.message.kind == .identity, let announced = packet.message.identity {
+                guard announced.name.utf8.count <= 255 else { throw BridgeError.invalid("Invalid identity name") }
+                if announced.id == peer?.id { peer = announced }
+            }
+            if packet.message.input?.kind == .gesture {
+                guard identity.nativeGestureVersion == NativeGestureEvent.version,
+                      peer?.nativeGestureVersion == NativeGestureEvent.version else {
+                    throw BridgeError.invalid("Native gesture support was not negotiated")
+                }
+            }
             if packet.message.input?.kind == .nativeKey {
                 guard identity.nativeKeyboardVersion == NativeKeyboardEvent.version,
                       peer?.nativeKeyboardVersion == NativeKeyboardEvent.version else {
@@ -83,8 +91,17 @@ public final class SecureSession {
             onMessage?(packet.message)
         } catch { fail(error.localizedDescription) }
     }
+    private static func peerTranscript(ephemeral: Data, nonce: Data, signing: Data, id: String) -> Data {
+        var hasher = SHA256()
+        hasher.update(data: ephemeral)
+        hasher.update(data: nonce)
+        hasher.update(data: signing)
+        hasher.update(data: Data(id.utf8))
+        return Data(hasher.finalize())
+    }
     private func accept(_ hello: Hello) throws {
         guard key == nil, hello.body.version == 1, hello.body.identity.id != identity.id,
+              (1...128).contains(hello.body.identity.id.utf8.count),
               hello.body.identity.name.utf8.count <= 255, hello.body.nonce.count == 32 else {
             throw BridgeError.invalid("Invalid or duplicate handshake")
         }
@@ -92,7 +109,11 @@ public final class SecureSession {
         guard publicKey.isValidSignature(hello.signature, for: try encoder.encode(hello.body)) else { throw BridgeError.invalid("Identity signature invalid") }
         let remoteKey = try Curve25519.KeyAgreement.PublicKey(rawRepresentation: hello.body.ephemeral)
         let secret = try ephemeral.sharedSecretFromKeyAgreement(with: remoteKey)
-        let ordered = [ephemeral.publicKey.rawRepresentation + nonce, hello.body.ephemeral + hello.body.nonce].sorted { $0.lexicographicallyPrecedes($1) }
+        let localTranscript = Self.peerTranscript(ephemeral: ephemeral.publicKey.rawRepresentation, nonce: nonce,
+                                                  signing: signingKey.publicKey.rawRepresentation, id: identity.id)
+        let remoteTranscript = Self.peerTranscript(ephemeral: hello.body.ephemeral, nonce: hello.body.nonce,
+                                                   signing: hello.body.signing, id: hello.body.identity.id)
+        let ordered = [localTranscript, remoteTranscript].sorted { $0.lexicographicallyPrecedes($1) }
         let salt = Data(SHA256.hash(data: ordered[0] + ordered[1]))
         key = secret.hkdfDerivedSymmetricKey(using: SHA256.self, salt: salt, sharedInfo: Data("KeyBridge session v1".utf8), outputByteCount: 32)
         outboundKey = secret.hkdfDerivedSymmetricKey(using: SHA256.self, salt: salt, sharedInfo: Data("KeyBridge from \(identity.id)".utf8), outputByteCount: 32)
@@ -123,7 +144,12 @@ public final class SecureSession {
             guard identity.microphoneVersion == AudioPacket.version,
                   peer?.microphoneVersion == AudioPacket.version else { return }
         }
-        if message.input?.kind == .nativeKey, peer?.nativeKeyboardVersion != NativeKeyboardEvent.version { return }
+        if message.input?.kind == .gesture {
+            guard identity.nativeGestureVersion == NativeGestureEvent.version,
+                  peer?.nativeGestureVersion == NativeGestureEvent.version else { return }
+        }
+        if message.input?.kind == .nativeKey,
+           identity.nativeKeyboardVersion != NativeKeyboardEvent.version || peer?.nativeKeyboardVersion != NativeKeyboardEvent.version { return }
         do { try validateAudio(message, inbound: false) }
         catch { return } // A stopped producer can still have a queued frame; leave input sharing alive.
         sendEncrypted(message)

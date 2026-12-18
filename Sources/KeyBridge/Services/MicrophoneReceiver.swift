@@ -8,6 +8,7 @@ final class MicrophoneReceiver {
     private let queue = DispatchQueue(label: "org.keybridge.microphone.receiver", qos: .userInteractive)
     private var device = AudioObjectID(kAudioObjectUnknown)
     private var session: UInt64 = 0
+    private var sessionOpen = false
     private var sequence: UInt64 = 0
     private var pending = 0
     private var generation: String?
@@ -41,17 +42,36 @@ final class MicrophoneReceiver {
     func start(streamID: String, completion: @escaping (String?) -> Void) {
         lock.lock(); generation = streamID; lock.unlock()
         queue.async { [self] in
-            guard isCurrent(streamID) else { return }
+            guard isCurrent(streamID) else {
+                DispatchQueue.main.async { completion("Virtual microphone start was cancelled.") }
+                return
+            }
             end(); device = Self.findDevice()
             guard device != kAudioObjectUnknown else {
                 DispatchQueue.main.async { completion("Virtual microphone component is not loaded.") }; return
             }
-            session = UInt64.random(in: 1...UInt64.max); sequence = 0
+            session = UInt64.random(in: 1...UInt64.max); sequence = 0; sessionOpen = false
             let status = write(flags: 1, samples: [])
-            let details = status == noErr ? [:] : Self.diagnostics(device:device)
-            if status != noErr { end() }
-            let reason = "Virtual microphone rejected connection (\(status)); authentication stage=\(details["authenticationStage"] ?? "unavailable"), code=\(details["authenticationCode"] ?? "unavailable"), callerPID=\(details["callerPID"] ?? "unavailable")."
-            DispatchQueue.main.async { completion(status == noErr ? nil : reason) }
+            if status == noErr {
+                sessionOpen = true
+                if isCurrent(streamID) {
+                    DispatchQueue.main.async { [weak self] in
+                        guard self?.isCurrent(streamID) == true else {
+                            completion("Virtual microphone start was cancelled.")
+                            return
+                        }
+                        completion(nil)
+                    }
+                } else {
+                    end()
+                    DispatchQueue.main.async { completion("Virtual microphone start was cancelled.") }
+                }
+            } else {
+                let details = Self.diagnostics(device: device)
+                end()
+                let reason = "Virtual microphone rejected connection (\(status)); authentication stage=\(details["authenticationStage"] ?? "unavailable"), code=\(details["authenticationCode"] ?? "unavailable")."
+                DispatchQueue.main.async { completion(reason) }
+            }
         }
     }
     func push(_ pcm: Data, accepted: @escaping () -> Void) {
@@ -60,7 +80,7 @@ final class MicrophoneReceiver {
         pending += 1; lock.unlock()
         queue.async { [self] in
             defer { lock.lock(); pending -= 1; lock.unlock() }
-            guard isCurrent(token), session != 0, pcm.count == AudioPacket.bytesPerFrame else { return }
+            guard isCurrent(token), sessionOpen, session != 0, pcm.count == AudioPacket.bytesPerFrame else { return }
             let bytes = [UInt8](pcm)
             let samples = stride(from: 0, to: bytes.count, by: 2).map { index -> Float in
                 let value = Int16(bitPattern: UInt16(bytes[index]) | UInt16(bytes[index + 1]) << 8)
@@ -71,7 +91,12 @@ final class MicrophoneReceiver {
             if status == noErr { DispatchQueue.main.async { [weak self] in
                 guard self?.isCurrent(token) == true else { return }; accepted()
             } } else {
-                end(); DispatchQueue.main.async { [weak self] in self?.onFailure?(token, "Virtual microphone write failed (\(status)).") }
+                end()
+                guard isCurrent(token) else { return }
+                DispatchQueue.main.async { [weak self] in
+                    guard self?.isCurrent(token) == true else { return }
+                    self?.onFailure?(token, "Virtual microphone write failed (\(status)).")
+                }
             }
         }
     }
@@ -83,8 +108,8 @@ final class MicrophoneReceiver {
         lock.lock(); defer { lock.unlock() }; return generation == token
     }
     private func end() {
-        if session != 0 { sequence += 1; _ = write(flags: 2, samples: []) }
-        session = 0; sequence = 0; device = AudioObjectID(kAudioObjectUnknown)
+        if sessionOpen && session != 0 { sequence += 1; _ = write(flags: 2, samples: []) }
+        sessionOpen = false; session = 0; sequence = 0; device = AudioObjectID(kAudioObjectUnknown)
     }
     private func write(flags: UInt32, samples: [Float]) -> OSStatus {
         var packet = Data()

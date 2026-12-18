@@ -13,21 +13,63 @@ final class IdentityVault {
         try FileManager.default.setAttributes([.posixPermissions:0o700],ofItemAtPath:directory.path)
         let file = directory.appendingPathComponent("device-identity.key")
         if FileManager.default.fileExists(atPath:file.path) {
-            let descriptor = Darwin.open(file.path,O_RDONLY | O_NOFOLLOW)
+            let descriptor = Darwin.open(file.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
             guard descriptor >= 0 else { throw BridgeError.invalid("Cannot open device identity") }
             defer { Darwin.close(descriptor) }
             var attributes = stat()
-            guard fstat(descriptor,&attributes) == 0, attributes.st_uid == getuid(), attributes.st_mode & 0o077 == 0, attributes.st_size == 32 else {
+            guard fstat(descriptor,&attributes) == 0,
+                  (attributes.st_mode & S_IFMT) == S_IFREG,
+                  attributes.st_uid == getuid(),
+                  attributes.st_mode & 0o077 == 0,
+                  attributes.st_size == 32 else {
                 throw BridgeError.invalid("Device identity permissions or length invalid")
             }
             var bytes = [UInt8](repeating:0,count:32)
-            guard Darwin.read(descriptor,&bytes,32) == 32 else { throw BridgeError.invalid("Cannot read device identity") }
+            var totalRead = 0
+            while totalRead < 32 {
+                let count = bytes.withUnsafeMutableBytes { buffer in
+                    Darwin.read(descriptor, buffer.baseAddress!.advanced(by: totalRead), 32 - totalRead)
+                }
+                if count < 0 {
+                    if errno == EINTR { continue }
+                    throw BridgeError.invalid("Cannot read device identity")
+                }
+                if count == 0 { throw BridgeError.invalid("Cannot read device identity") }
+                totalRead += count
+            }
             signingKey = try Curve25519.Signing.PrivateKey(rawRepresentation:Data(bytes))
         } else {
             let key = Curve25519.Signing.PrivateKey()
-            // The parent is owner-only before the atomic write, including its temporary file.
-            try key.rawRepresentation.write(to:file,options:.atomic)
-            try FileManager.default.setAttributes([.posixPermissions:0o600],ofItemAtPath:file.path)
+            let raw = Array(key.rawRepresentation)
+            let tempFile = directory.appendingPathComponent("device-identity.key.tmp.\(UUID().uuidString)")
+            let descriptor = Darwin.open(tempFile.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode_t(0o600))
+            guard descriptor >= 0 else { throw BridgeError.invalid("Cannot create device identity") }
+            var closed = false
+            var renamed = false
+            defer {
+                if !closed { Darwin.close(descriptor) }
+                if !renamed { Darwin.unlink(tempFile.path) }
+            }
+            guard Darwin.fchmod(descriptor, mode_t(0o600)) == 0 else { throw BridgeError.invalid("Cannot secure device identity") }
+            var totalWritten = 0
+            while totalWritten < raw.count {
+                let count = raw.withUnsafeBytes { buffer in
+                    Darwin.write(descriptor, buffer.baseAddress!.advanced(by: totalWritten), raw.count - totalWritten)
+                }
+                if count < 0 {
+                    if errno == EINTR { continue }
+                    throw BridgeError.invalid("Cannot write device identity")
+                }
+                if count == 0 { throw BridgeError.invalid("Cannot write device identity") }
+                totalWritten += count
+            }
+            guard Darwin.fsync(descriptor) == 0, Darwin.close(descriptor) == 0 else {
+                closed = true
+                throw BridgeError.invalid("Cannot flush device identity")
+            }
+            closed = true
+            guard Darwin.rename(tempFile.path, file.path) == 0 else { throw BridgeError.invalid("Cannot save device identity") }
+            renamed = true
             signingKey = key
         }
         id = SHA256.hash(data: signingKey.publicKey.rawRepresentation).map { String(format: "%02x", $0) }.joined()

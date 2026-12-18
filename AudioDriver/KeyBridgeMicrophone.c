@@ -86,15 +86,21 @@ static bool authenticatedWriter(pid_t pid, struct proc_bsdinfo *info) {
     CFURLRef url = CFURLCreateWithFileSystemPath(NULL, CFSTR("/Applications/KeyBridge.app"), kCFURLPOSIXPathStyle, true);
     SecStaticCodeRef installed = NULL; SecRequirementRef requirement = NULL; SecCodeRef guest = NULL;
     CFNumberRef pidNumber = CFNumberCreate(NULL, kCFNumberIntType, &pid);
-    const void *keys[] = { kSecGuestAttributePid }; const void *values[] = { pidNumber };
-    CFDictionaryRef attributes = CFDictionaryCreate(NULL, keys, values, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-    int stage = 4; OSStatus status = SecStaticCodeCreateWithPath(url, kSecCSDefaultFlags, &installed);
-    if (status == noErr) { stage = 5; status = SecStaticCodeCheckValidity(installed, kSecCSStrictValidate, NULL); }
-    if (status == noErr) { stage = 6; status = SecCodeCopyDesignatedRequirement((SecCodeRef)installed, kSecCSDefaultFlags, &requirement); }
-    if (status == noErr) { stage = 7; status = SecCodeCopyGuestWithAttributes(NULL, attributes, kSecCSDefaultFlags, &guest); }
-    if (status == noErr) { stage = 8; status = SecCodeCheckValidity(guest, kSecCSStrictValidate, requirement); }
+    CFDictionaryRef attributes = NULL;
+    if (pidNumber) {
+        const void *keys[] = { kSecGuestAttributePid }; const void *values[] = { pidNumber };
+        attributes = CFDictionaryCreate(NULL, keys, values, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    }
+    int stage = 4; OSStatus status = kAudioHardwareUnspecifiedError;
+    if (url && pidNumber && attributes) {
+        status = SecStaticCodeCreateWithPath(url, kSecCSDefaultFlags, &installed);
+        if (status == noErr) { stage = 5; status = SecStaticCodeCheckValidity(installed, kSecCSStrictValidate, NULL); }
+        if (status == noErr) { stage = 6; status = SecCodeCopyDesignatedRequirement((SecCodeRef)installed, kSecCSDefaultFlags, &requirement); }
+        if (status == noErr) { stage = 7; status = SecCodeCopyGuestWithAttributes(NULL, attributes, kSecCSDefaultFlags, &guest); }
+        if (status == noErr) { stage = 8; status = SecCodeCheckValidity(guest, kSecCSStrictValidate, requirement); }
+    }
     if (guest) CFRelease(guest); if (requirement) CFRelease(requirement); if (installed) CFRelease(installed);
-    CFRelease(attributes); CFRelease(pidNumber); CFRelease(url);
+    if (attributes) CFRelease(attributes); if (pidNumber) CFRelease(pidNumber); if (url) CFRelease(url);
     if (status != noErr) return authFailure(stage, status, pid);
     atomic_store(&gAuthStage, 0); atomic_store(&gAuthCode, 0); atomic_store(&gAuthPID, pid);
     return true;
@@ -112,11 +118,13 @@ static OSStatus writePacket(pid_t pid, CFDataRef data) {
         h.frameCount > KB_AUDIO_MAX_PACKET_FRAMES || CFDataGetLength(data) != 32 + h.frameCount * sizeof(float) ||
         (h.flags != 0 && h.flags != KB_AUDIO_FLAG_BEGIN && h.flags != KB_AUDIO_FLAG_END) ||
         ((h.flags != 0) != (h.frameCount == 0))) return kAudioHardwareIllegalOperationError;
+    struct proc_bsdinfo info;
+    if (h.flags == KB_AUDIO_FLAG_BEGIN) {
+        if (h.sequence != 0 || !authenticatedWriter(pid, &info)) return kAudioHardwareIllegalOperationError;
+    }
     pthread_mutex_lock(&gWriterLock);
     OSStatus status = noErr;
     if (h.flags == KB_AUDIO_FLAG_BEGIN) {
-        struct proc_bsdinfo info;
-        if (h.sequence != 0 || !authenticatedWriter(pid, &info)) { status = kAudioHardwareIllegalOperationError; goto done; }
         clearRing(); gWriterPID = pid; gWriterUID = info.pbi_uid;
         gWriterStartSec = info.pbi_start_tvsec; gWriterStartUSec = info.pbi_start_tvusec;
         gSession = h.session; gSequence = 0;
@@ -152,6 +160,7 @@ static OSStatus writePacket(pid_t pid, CFDataRef data) {
         UInt32 bits; memcpy(&bits, &sample, sizeof(bits));
         UInt64 frame = gWriteFrame + i; RingSlot *slot = &gRing[frame % kRingFrames];
         atomic_store_explicit(&slot->frame, 0, memory_order_release);
+        atomic_thread_fence(memory_order_seq_cst);
         atomic_store_explicit(&slot->bits, bits, memory_order_relaxed);
         atomic_store_explicit(&slot->epoch, epoch, memory_order_relaxed);
         atomic_store_explicit(&slot->frame, frame + 1, memory_order_release);
@@ -315,20 +324,41 @@ static OSStatus getProperty(AudioServerPlugInDriverRef d, AudioObjectID o, pid_t
                 { KB_AUDIO_STATUS_SELECTOR, kAudioServerPlugInCustomPropertyDataTypeCFPropertyList, kAudioServerPlugInCustomPropertyDataTypeNone }
             }; memcpy(out, v, sizeof(v)); return noErr;
         }
-        case KB_AUDIO_WRITE_SELECTOR: { CFDataRef v = CFDataCreate(NULL, NULL, 0); RETURN_VALUE(CFDataRef, v); }
+        case KB_AUDIO_WRITE_SELECTOR: { CFDataRef v = CFDataCreate(NULL, NULL, 0); if (!v) return kAudioHardwareUnspecifiedError; RETURN_VALUE(CFDataRef, v); }
         case KB_AUDIO_STATUS_SELECTOR: {
-            const void *keys[] = { CFSTR("protocol"), CFSTR("format"), CFSTR("receiving"), CFSTR("implementationVersion"), CFSTR("driverVersion"), CFSTR("authenticationStage"), CFSTR("authenticationCode"), CFSTR("callerPID") };
-            int implementation = 3, stage = atomic_load(&gAuthStage), code = atomic_load(&gAuthCode), caller = atomic_load(&gAuthPID);
+            int protocol = 1, implementation = 3;
+            CFNumberRef version = CFNumberCreate(NULL, kCFNumberIntType, &protocol);
             CFNumberRef impl = CFNumberCreate(NULL, kCFNumberIntType, &implementation);
-            CFNumberRef stageNumber = CFNumberCreate(NULL, kCFNumberIntType, &stage);
-            CFNumberRef codeNumber = CFNumberCreate(NULL, kCFNumberIntType, &code);
-            CFNumberRef callerNumber = CFNumberCreate(NULL, kCFNumberIntType, &caller);
-            int protocol = 1; CFNumberRef version = CFNumberCreate(NULL, kCFNumberIntType, &protocol);
+            CFNumberRef stageNumber = NULL, codeNumber = NULL;
+            bool showAuthDetails = false;
+            struct proc_bsdinfo callerInfo;
+            uid_t consoleUID = (uid_t)-1; gid_t consoleGID = 0;
+            CFStringRef console = SCDynamicStoreCopyConsoleUser(NULL, &consoleUID, &consoleGID);
+            if (console) CFRelease(console);
+            if (consoleUID != (uid_t)-1 && consoleUID != 0 && processInfo(pid, &callerInfo) && callerInfo.pbi_uid == consoleUID) {
+                showAuthDetails = true;
+                int stage = atomic_load(&gAuthStage), code = atomic_load(&gAuthCode);
+                stageNumber = CFNumberCreate(NULL, kCFNumberIntType, &stage);
+                codeNumber = CFNumberCreate(NULL, kCFNumberIntType, &code);
+            }
+            if (!version || !impl || (showAuthDetails && (!stageNumber || !codeNumber))) {
+                if (version) CFRelease(version);
+                if (impl) CFRelease(impl);
+                if (stageNumber) CFRelease(stageNumber);
+                if (codeNumber) CFRelease(codeNumber);
+                return kAudioHardwareUnspecifiedError;
+            }
             UInt64 last = atomic_load(&gLastPacket), now = mach_absolute_time();
             bool active = atomic_load(&gEnabled) && last && now >= last && (double)(now - last) < gTicksPerFrame * KB_AUDIO_SAMPLE_RATE / 4;
-            const void *values[] = { version, CFSTR("48000/mono/float32"), active ? kCFBooleanTrue : kCFBooleanFalse, impl, CFSTR("1.7"), stageNumber, codeNumber, callerNumber };
-            CFDictionaryRef v = CFDictionaryCreate(NULL, keys, values, 8, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-            CFRelease(version); CFRelease(impl); CFRelease(stageNumber); CFRelease(codeNumber); CFRelease(callerNumber); RETURN_VALUE(CFDictionaryRef, v);
+            const void *keys[7] = { CFSTR("protocol"), CFSTR("format"), CFSTR("receiving"), CFSTR("implementationVersion"), CFSTR("driverVersion"), CFSTR("authenticationStage"), CFSTR("authenticationCode") };
+            const void *values[7] = { version, CFSTR("48000/mono/float32"), active ? kCFBooleanTrue : kCFBooleanFalse, impl, CFSTR("1.7"), stageNumber, codeNumber };
+            CFIndex count = showAuthDetails ? 7 : 5;
+            CFDictionaryRef v = CFDictionaryCreate(NULL, keys, values, count, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+            CFRelease(version); CFRelease(impl);
+            if (stageNumber) CFRelease(stageNumber);
+            if (codeNumber) CFRelease(codeNumber);
+            if (!v) return kAudioHardwareUnspecifiedError;
+            RETURN_VALUE(CFDictionaryRef, v);
         }
     }
     return kAudioHardwareUnknownPropertyError;
@@ -351,17 +381,36 @@ static OSStatus setProperty(AudioServerPlugInDriverRef d, AudioObjectID o, pid_t
         if (*(const UInt32 *)data != 512) return kAudioHardwareIllegalOperationError;
     } else {
         if (size != sizeof(AudioStreamBasicDescription)) return kAudioHardwareBadPropertySizeError;
-        AudioStreamBasicDescription f = format(); if (memcmp(data, &f, sizeof(f)) != 0) return kAudioDeviceUnsupportedFormatError;
+        AudioStreamBasicDescription req, f = format();
+        memcpy(&req, data, sizeof(req));
+        AudioFormatFlags mask = ~kAudioFormatFlagIsNonInterleaved;
+        if (req.mSampleRate != f.mSampleRate || req.mFormatID != f.mFormatID ||
+            (req.mFormatFlags & mask) != (f.mFormatFlags & mask) ||
+            req.mChannelsPerFrame != f.mChannelsPerFrame || req.mBitsPerChannel != f.mBitsPerChannel ||
+            req.mBytesPerFrame != f.mBytesPerFrame || req.mFramesPerPacket != f.mFramesPerPacket ||
+            req.mBytesPerPacket != f.mBytesPerPacket) {
+            return kAudioDeviceUnsupportedFormatError;
+        }
     }
     if (gHost) gHost->PropertiesChanged(gHost, o, 1, a); return noErr;
 }
 static OSStatus startIO(AudioServerPlugInDriverRef d, AudioObjectID o, UInt32 client) {
     (void)d; (void)client; if (o != kDevice) return kAudioHardwareBadObjectError;
-    atomic_fetch_add(&gRunning, 1); return noErr;
+    if (atomic_fetch_add(&gRunning, 1) == 0 && gHost) {
+        AudioObjectPropertyAddress addr = { kAudioDevicePropertyDeviceIsRunning, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain };
+        gHost->PropertiesChanged(gHost, kDevice, 1, &addr);
+    }
+    return noErr;
 }
 static OSStatus stopIO(AudioServerPlugInDriverRef d, AudioObjectID o, UInt32 client) {
     (void)d; (void)client; if (o != kDevice) return kAudioHardwareBadObjectError;
-    UInt32 old = atomic_load(&gRunning); while (old && !atomic_compare_exchange_weak(&gRunning, &old, old - 1)) {} return noErr;
+    UInt32 old = atomic_load(&gRunning);
+    while (old && !atomic_compare_exchange_weak(&gRunning, &old, old - 1)) {}
+    if (old == 1 && gHost) {
+        AudioObjectPropertyAddress addr = { kAudioDevicePropertyDeviceIsRunning, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain };
+        gHost->PropertiesChanged(gHost, kDevice, 1, &addr);
+    }
+    return noErr;
 }
 static OSStatus zeroTime(AudioServerPlugInDriverRef d, AudioObjectID o, UInt32 client, Float64 *sample, UInt64 *host, UInt64 *seed) {
     (void)d; (void)client; if (o != kDevice) return kAudioHardwareBadObjectError;
@@ -386,13 +435,15 @@ static OSStatus doIO(AudioServerPlugInDriverRef d, AudioObjectID o, AudioObjectI
     if (!atomic_load_explicit(&gEnabled, memory_order_acquire) || !atomic_load(&gStreamActive) || !last || now < last ||
         (double)(now - last) > gTicksPerFrame * KB_AUDIO_SAMPLE_RATE / 4) return noErr;
     double time = cycle->mInputTime.mSampleTime;
-    if (!isfinite(time) || time < 0 || time > (double)(UINT64_MAX - count - 1)) return noErr;
+    if (!isfinite(time) || time < 0 || time >= (double)(1ULL << 53)) return noErr;
     UInt64 epoch = atomic_load_explicit(&gEpoch, memory_order_acquire), first = (UInt64)time;
     for (UInt32 i = 0; i < count; ++i) {
         UInt64 tag = first + i + 1; RingSlot *slot = &gRing[(first + i) % kRingFrames];
-        if (atomic_load_explicit(&slot->frame, memory_order_acquire) != tag || atomic_load(&slot->epoch) != epoch) continue;
-        UInt32 bits = atomic_load(&slot->bits);
-        if (atomic_load_explicit(&slot->frame, memory_order_acquire) == tag) memcpy(&out[i], &bits, sizeof(bits));
+        if (atomic_load_explicit(&slot->frame, memory_order_acquire) != tag) continue;
+        UInt64 slotEpoch = atomic_load_explicit(&slot->epoch, memory_order_relaxed);
+        UInt32 bits = atomic_load_explicit(&slot->bits, memory_order_relaxed);
+        atomic_thread_fence(memory_order_acquire);
+        if (slotEpoch == epoch && atomic_load_explicit(&slot->frame, memory_order_acquire) == tag) memcpy(&out[i], &bits, sizeof(bits));
     }
     if (atomic_load_explicit(&gEpoch, memory_order_acquire) != epoch || !atomic_load(&gEnabled)) memset(out, 0, count * sizeof(float));
     return noErr;

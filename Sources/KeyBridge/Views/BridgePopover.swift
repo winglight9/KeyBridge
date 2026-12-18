@@ -2,6 +2,7 @@ import SwiftUI
 
 struct BridgePopover: View {
     @ObservedObject var store: BridgeStore
+
     private var statusColor: Color {
         switch store.phase {
         case .connected: return .green
@@ -10,161 +11,484 @@ struct BridgePopover: View {
         default: return .secondary
         }
     }
+
+    private var surfaceFill: Color { Color.primary.opacity(0.045) }
+    private var surfaceStroke: Color { Color.primary.opacity(0.08) }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 13) {
-            HStack(spacing: 9) {
-                Image(nsImage: BrandAssets.appIcon).resizable().interpolation(.high)
-                    .frame(width: 38, height: 38).accessibilityLabel(store.appName)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(store.appName).font(.headline)
-                    Text(store.text("Keyboard & trackpad", "键盘与触摸板")).font(.caption2).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 10) {
+            headerBar
+
+            if store.identityLoading {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(store.text("Loading device identity…", "正在读取设备身份…"))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
                 }
-                Spacer(minLength: 3)
-                HStack(spacing: 5) { Circle().fill(statusColor).frame(width: 6, height: 6); Text(store.status).font(.caption2) }
-                    .padding(.horizontal, 8).padding(.vertical, 5).background(statusColor.opacity(0.1), in: Capsule())
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(surfaceFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(surfaceStroke, lineWidth: 0.5))
             }
-            Divider()
-            if store.identityLoading { HStack { ProgressView().controlSize(.small); Text(store.text("Loading device identity…", "正在读取设备身份…")).font(.caption) } }
+
             if store.identityNeedsAuthorization {
-                Button(store.text("Retry device identity", "重试读取设备身份")) { store.allowIdentityAccess() }.buttonStyle(.borderedProminent)
+                Button {
+                    store.allowIdentityAccess()
+                } label: {
+                    Text(store.text("Retry device identity", "重试读取设备身份"))
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
             }
-            VStack(spacing: 10) {
-                devicePicker(label: store.text("Device", "设备"), selection: Binding(get: { store.sourceID }, set: store.chooseSource), source: true)
-                devicePicker(label: store.text("Apply to", "应用于"), selection: Binding(get: { store.targetID }, set: store.chooseTarget), source: false)
-            }.padding(12).background(Color.accentColor.opacity(0.05), in: RoundedRectangle(cornerRadius: 11))
+
+            routeCard
 
             if !store.pairingCode.isEmpty {
                 pairingCard
             } else if store.phase == .pairing {
-                Text(store.text("Waiting for the other Mac to confirm pairing.", "等待另一台 Mac 确认配对。")).font(.caption).foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(store.text("Waiting for the other Mac to confirm pairing.", "等待另一台 Mac 确认配对。"))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.orange.opacity(0.22), lineWidth: 0.5))
             }
 
-            HStack {
-                Text(store.text("Connection", "连接方式")).font(.caption).foregroundStyle(.secondary)
-                Spacer()
-                Text(store.text("Wired preferred", "优先有线")).font(.caption2).foregroundStyle(.blue)
-            }
-            HStack(spacing: 8) { modeButton(.wired); modeButton(.bluetooth) }
+            modeSelector
+
             if let selection = store.confirmMode {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(selection == .bluetooth ? store.text("Switch to Bluetooth?", "确认切换到蓝牙？") : store.text("Switch to the wired link?", "确认切换到有线？")).font(.caption).bold()
-                    Text(store.text("Forwarding pauses while the selected link connects.", "切换链路时会暂停转发，连接后可重新选择输入目标。")).font(.caption2).foregroundStyle(.secondary)
-                    HStack { Spacer(); Button(store.text("Cancel", "取消")) { store.confirmMode = nil }; Button(store.text("Switch", "确认切换")) { store.switchMode() }.buttonStyle(.borderedProminent) }
-                }.padding(10).background(Color.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 9))
+                modeConfirmationCard(for: selection)
             }
 
-            VStack(alignment: .leading, spacing: 5) {
-                Label(store.routeDescription, systemImage: store.forwarding ? "arrow.right" : "keyboard").font(.caption)
-                if let latency = store.latency { Text(store.text("Measured round trip: ", "实测链路往返：") + String(format:"%.1f ms", latency)).font(.caption2).foregroundStyle(.secondary) }
-                if !store.error.isEmpty { Text(store.localizedDetail(store.error)).font(.caption).foregroundStyle(.red).textSelection(.enabled) }
-                else if !store.detail.isEmpty, !store.ready { Text(store.localizedDetail(store.detail)).font(.caption2).foregroundStyle(.secondary).textSelection(.enabled) }
-            }.frame(maxWidth:.infinity, alignment:.leading).padding(10)
-                .background((store.phase == .unstable ? Color.orange : Color.secondary).opacity(0.07), in: RoundedRectangle(cornerRadius: 9))
+            statusStrip
 
-            HStack(spacing: 7) {
-                Button(store.text("Stop forwarding", "停止转发")) { store.stopForwarding() }.buttonStyle(.bordered)
-                Button(store.text("Retry", "重试连接")) { store.retry() }.buttonStyle(.borderedProminent)
-                if store.mode == .wired, store.phase == .disconnected || store.phase == .unstable {
-                    Button(store.text("Bluetooth…", "蓝牙…")) { store.requestMode(.bluetooth) }.buttonStyle(.bordered)
-                }
-            }.font(.caption)
-            Divider()
-            Label(store.text("The display mouse stays local and can operate this menu.", "显示器鼠标始终本地可用，可操作此菜单。"), systemImage: "computermouse").font(.caption2).foregroundStyle(.secondary)
-            Toggle(isOn: $store.preventAutomaticLock) {
-                HStack(spacing: 5) {
-                    Text(store.text("Keep Mac awake while connected", "连接期间防止休眠"))
-                    if store.automaticLockPreventionActive {
-                        Image(systemName: store.automaticLockPreventionMode == .display ? "lock.open.fill" : "bolt.fill")
-                            .foregroundStyle(.green)
-                            .accessibilityLabel(store.text("Active", "已生效"))
-                    }
-                }
-            }.toggleStyle(.switch).font(.caption2)
-                .help(store.text(
-                    "Prevents system sleep while connected while still allowing the display to turn off. Disable password-on-display-sleep in System Settings to avoid the login screen, or enable keeping the display awake below.",
-                    "连接期间阻止本机休眠，但允许按系统设置自动关闭屏幕。若不想熄屏后出现登录框，请在系统设置关闭「关闭显示器后需要密码」，或开启下方保持屏幕常亮。"
-                ))
-            if store.preventAutomaticLock {
-                Toggle(isOn: $store.keepDisplayAwake) {
-                    Text(store.text("Also keep display awake (prevent screen lock)", "同时保持屏幕常亮（防止熄屏后锁屏）"))
-                }.toggleStyle(.switch).font(.caption2).padding(.leading, 14)
-                    .help(store.text(
-                        "Prevents the display from turning off so macOS does not lock the screen. Manual lock, closing the lid, or sleep still pauses forwarding.",
-                        "阻止显示器自动关闭，避免触发系统的熄屏锁屏。手动锁屏、合上屏幕或进入睡眠时仍会暂停转发。"
-                    ))
-            }
-            if !store.automaticLockPreventionError.isEmpty {
-                Text(store.localizedDetail(store.automaticLockPreventionError))
-                    .font(.caption2).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
-            }
-            Toggle(store.text("Native multi-finger gestures · Experimental", "原生多指手势 · 实验功能"), isOn: $store.gestureForwardingEnabled)
-                .toggleStyle(.switch).font(.caption2)
-            Text(store.text("Movement, clicks, dragging and two-finger scrolling are available. Experimental gestures forward native events for the destination to interpret; pinch, rotation and three/four-finger gestures still need device testing. Changing this option pauses forwarding.", "支持移动、点击、拖动和双指滚动。实验手势将原生事件交给目标设备解释；捏合、旋转及三／四指操作仍需实机确认。更改此项会暂停转发。"))
-                .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Toggle(isOn: Binding(get: { store.microphoneEnabled }, set: store.setMicrophoneEnabled)) {
-                HStack(spacing: 5) {
-                    Text(store.text("Share microphone · Experimental", "共享麦克风 · 实验功能"))
-                    if store.microphonePreparing { ProgressView().controlSize(.mini) }
-                }
-            }.toggleStyle(.switch).font(.caption2)
-                .help(store.microphonePreparing ? store.text("Click again to cancel setup.", "再次点击可取消准备。") : store.microphoneStatus)
-            if store.microphonePreparing || !store.microphoneError.isEmpty {
-                Text(store.microphoneError.isEmpty ? store.microphoneSetupMessage : store.microphoneError)
-                    .font(.caption2).foregroundStyle(store.microphoneError.isEmpty ? Color.secondary : Color.red)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            HStack(spacing: 8) {
-                Button { store.grantInput() } label: { Label(store.text("Input", "输入监控"), systemImage: store.inputPermission ? "checkmark.circle.fill" : "circle") }
-                    .foregroundStyle(store.inputPermission ? Color.green : Color.secondary)
-                Button { store.grantReceive() } label: { Label(store.text("Control", "辅助功能"), systemImage: store.receivePermission ? "checkmark.circle.fill" : "circle") }
-                    .foregroundStyle(store.receivePermission ? Color.green : Color.secondary)
-                Spacer()
-                Menu {
-                    Button("English") { store.language = "en" }
-                    Button("简体中文") { store.language = "zh" }
-                    Divider()
-                    Button(store.text("Disconnect", "断开连接")) { store.disconnect() }
-                    Button(store.text("Copy diagnostics", "复制诊断信息")) { store.copyDiagnostics() }
-                    Button(store.text("Forget paired Macs", "清除配对记录")) { store.forgetPairing() }
-                    Divider()
-                    Button(store.text("Quit KeyBridge", "退出键桥")) { store.quit() }
-                } label: { Image(systemName: "gearshape") }.menuStyle(.borderlessButton).fixedSize()
-            }.font(.caption2).buttonStyle(.plain)
+            actionBar
+
+            optionsCard
+
+            footerBar
         }
-        .padding(16).frame(width: 388)
+        .padding(12)
+        .frame(width: 352)
     }
-    private func devicePicker(label: String, selection: Binding<String>, source: Bool) -> some View {
-        HStack(spacing: 10) {
-            Text(label).font(.caption).foregroundStyle(.secondary).frame(width:58, alignment:.leading)
+
+    private var headerBar: some View {
+        HStack(spacing: 9) {
+            Image(nsImage: BrandAssets.appIcon)
+                .resizable()
+                .interpolation(.high)
+                .frame(width: 32, height: 32)
+                .accessibilityLabel(store.appName)
+
+            Text(store.appName)
+                .font(.system(size: 14, weight: .semibold))
+                .lineLimit(1)
+
+            Spacer(minLength: 6)
+
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(statusColor)
+                    .frame(width: 6, height: 6)
+                Text(store.status)
+                    .font(.system(size: 11, weight: .medium))
+                    .monospacedDigit()
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(statusColor.opacity(0.12), in: Capsule())
+            .overlay(Capsule().stroke(statusColor.opacity(0.2), lineWidth: 0.5))
+        }
+    }
+
+    private var routeCard: some View {
+        VStack(spacing: 0) {
+            devicePickerRow(
+                icon: "keyboard",
+                label: store.text("From", "来源"),
+                selection: Binding(get: { store.sourceID }, set: store.chooseSource),
+                source: true
+            )
+            hairlineDivider
+            devicePickerRow(
+                icon: "macbook",
+                label: store.text("To", "目标"),
+                selection: Binding(get: { store.targetID }, set: store.chooseTarget),
+                source: false
+            )
+        }
+        .background(surfaceFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(surfaceStroke, lineWidth: 0.5))
+    }
+
+    private func devicePickerRow(icon: String, label: String, selection: Binding<String>, source: Bool) -> some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: icon)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 14)
+                Text(label)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            }
+            .frame(width: 64, alignment: .leading)
+
             Picker(label, selection: selection) {
                 ForEach(store.options) { option in
                     Text(option.name + (option.id == store.local.id ? store.text(" (this Mac)", "（本机）") : ""))
-                        .tag(option.id).disabled(source && !option.canSource)
+                        .tag(option.id)
+                        .disabled(source && !option.canSource)
                 }
-            }.labelsHidden().pickerStyle(.menu).frame(maxWidth:.infinity)
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .controlSize(.small)
+            .frame(maxWidth: .infinity)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+    }
+
+    private var modeSelector: some View {
+        HStack(spacing: 6) {
+            modeButton(.wired, title: store.text("Direct cable", "有线直连"), icon: "cable.connector")
+            modeButton(.bluetooth, title: store.text("Bluetooth", "蓝牙"), icon: "dot.radiowaves.left.and.right")
         }
     }
-    private func modeButton(_ mode: LinkMode) -> some View {
-        Button { store.requestMode(mode) } label: {
-            HStack(alignment:.top, spacing: 6) {
-                Image(systemName: store.mode == mode ? "largecircle.fill.circle" : "circle").foregroundStyle(store.mode == mode ? Color.accentColor : Color.secondary)
-                VStack(alignment:.leading, spacing:3) {
-                    Text(mode == .wired ? store.text("Direct cable", "有线直连") : store.text("Bluetooth", "蓝牙")).font(.caption).bold()
-                    Text(mode == .wired ? store.text("USB-C · Thunderbolt", "USB-C · 雷雳桥接") : store.text("Device to device", "设备间直连")).font(.system(size:9)).foregroundStyle(.secondary)
-                }
-                Spacer(minLength:0)
-            }.frame(maxWidth:.infinity, minHeight:35, alignment:.leading).padding(9)
-                .background(store.mode == mode ? Color.accentColor.opacity(0.06) : Color.secondary.opacity(0.035), in: RoundedRectangle(cornerRadius:10))
-                .overlay(RoundedRectangle(cornerRadius:10).stroke(store.mode == mode ? Color.accentColor.opacity(0.7) : Color.secondary.opacity(0.18), lineWidth:1))
-        }.buttonStyle(.plain)
+
+    private func modeButton(_ mode: LinkMode, title: String, icon: String) -> some View {
+        let active = store.mode == mode
+        return Button {
+            store.requestMode(mode)
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: icon)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(active ? Color.accentColor : Color.secondary)
+                Text(title)
+                    .font(.system(size: 12, weight: active ? .semibold : .regular))
+                    .foregroundStyle(active ? Color.primary : Color.secondary)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(
+                active ? Color.accentColor.opacity(0.12) : surfaceFill,
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(active ? Color.accentColor.opacity(0.55) : surfaceStroke, lineWidth: active ? 1 : 0.5)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+        .buttonStyle(.plain)
     }
+
+    private func modeConfirmationCard(for selection: LinkMode) -> some View {
+        HStack(spacing: 8) {
+            Text(selection == .bluetooth
+                 ? store.text("Switch to Bluetooth?", "确认切换到蓝牙？")
+                 : store.text("Switch to direct cable?", "确认切换到有线？"))
+                .font(.system(size: 12, weight: .medium))
+            Spacer(minLength: 4)
+            Button(store.text("Cancel", "取消")) {
+                store.confirmMode = nil
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            Button(store.text("Switch", "切换")) {
+                store.switchMode()
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(Color.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.orange.opacity(0.28), lineWidth: 0.5))
+    }
+
+    private var statusStrip: some View {
+        let isWarning = store.phase == .unstable || !store.error.isEmpty
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                Image(systemName: store.forwarding ? "arrow.right.circle.fill" : "keyboard")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(store.forwarding ? Color.accentColor : Color.secondary)
+                Text(store.routeDescription)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 6)
+                if let latency = store.latency {
+                    Text(String(format: "%.1f ms", latency))
+                        .font(.system(size: 10.5, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.primary.opacity(0.06), in: Capsule())
+                }
+            }
+
+            if !store.error.isEmpty {
+                Text(store.localizedDetail(store.error))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            } else if !store.detail.isEmpty, !store.ready {
+                Text(store.localizedDetail(store.detail))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(
+            isWarning ? Color.orange.opacity(0.09) : surfaceFill,
+            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(isWarning ? Color.orange.opacity(0.25) : surfaceStroke, lineWidth: 0.5)
+        )
+    }
+
+    private var actionBar: some View {
+        HStack(spacing: 6) {
+            Button {
+                store.stopForwarding()
+            } label: {
+                Text(store.text("Stop", "停止转发"))
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+
+            Button {
+                store.retry()
+            } label: {
+                Text(store.text("Retry", "重试连接"))
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+
+            if store.mode == .wired, store.phase == .disconnected || store.phase == .unstable {
+                Button {
+                    store.requestMode(.bluetooth)
+                } label: {
+                    Text(store.text("Bluetooth…", "蓝牙…"))
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+            }
+        }
+        .controlSize(.regular)
+        .font(.system(size: 12, weight: .medium))
+    }
+
+    private var optionsCard: some View {
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(store.text("Keep Mac awake", "连接期间防休眠"))
+                        .font(.system(size: 12))
+                    if store.automaticLockPreventionActive {
+                        Image(systemName: "bolt.fill")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.green)
+                            .accessibilityLabel(store.text("Active", "已生效"))
+                    }
+                    Spacer(minLength: 6)
+                    Toggle(store.text("Keep Mac awake", "连接期间防休眠"), isOn: $store.preventAutomaticLock)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                }
+                .help(store.text(
+                    "Prevents system sleep while connected; display sleep and screen saver continue normally.",
+                    "连接期间阻止整机休眠，显示器休眠与屏保保持正常。"
+                ))
+
+                if !store.automaticLockPreventionError.isEmpty {
+                    Text(store.localizedDetail(store.automaticLockPreventionError))
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+
+            hairlineDivider
+
+            HStack(spacing: 6) {
+                Text(store.text("Multi-finger gestures", "多指手势"))
+                    .font(.system(size: 12))
+                Spacer(minLength: 6)
+                Toggle(store.text("Multi-finger gestures", "多指手势"), isOn: $store.gestureForwardingEnabled)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .help(store.text(
+                "Forwards native multi-finger trackpad gestures. Toggling pauses forwarding.",
+                "转发原生多指触控板手势。更改此项会暂停转发。"
+            ))
+
+            hairlineDivider
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(store.text("Share microphone", "共享麦克风"))
+                        .font(.system(size: 12))
+                    if store.microphonePreparing {
+                        ProgressView().controlSize(.mini)
+                    }
+                    Spacer(minLength: 6)
+                    Toggle(
+                        store.text("Share microphone", "共享麦克风"),
+                        isOn: Binding(get: { store.microphoneEnabled }, set: store.setMicrophoneEnabled)
+                    )
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                }
+                .help(store.microphonePreparing
+                      ? store.text("Click again to cancel setup.", "再次点击可取消准备。")
+                      : store.microphoneStatus)
+
+                if store.microphonePreparing || !store.microphoneError.isEmpty {
+                    Text(store.microphoneError.isEmpty ? store.microphoneSetupMessage : store.microphoneError)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(store.microphoneError.isEmpty ? Color.secondary : Color.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+        }
+        .background(surfaceFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(surfaceStroke, lineWidth: 0.5))
+    }
+
+    private var footerBar: some View {
+        HStack(spacing: 6) {
+            permissionPill(
+                label: store.text("Input", "输入监控"),
+                granted: store.inputPermission,
+                action: store.grantInput
+            )
+            permissionPill(
+                label: store.text("Control", "辅助功能"),
+                granted: store.receivePermission,
+                action: store.grantReceive
+            )
+            Spacer(minLength: 6)
+            Menu {
+                Button("English") { store.language = "en" }
+                Button("简体中文") { store.language = "zh" }
+                Divider()
+                Button(store.text("Disconnect", "断开连接")) { store.disconnect() }
+                Button(store.text("Copy diagnostics", "复制诊断信息")) { store.copyDiagnostics() }
+                Button(store.text("Forget paired Macs", "清除配对记录")) { store.forgetPairing() }
+                Divider()
+                Button(store.text("Quit KeyBridge", "退出键桥")) { store.quit() }
+            } label: {
+                Image(systemName: "gearshape")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 24, height: 22)
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+        }
+    }
+
+    private func permissionPill(label: String, granted: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: granted ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 10.5))
+                Text(label)
+                    .font(.system(size: 11, weight: .medium))
+            }
+            .foregroundStyle(granted ? Color.green : Color.secondary)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3.5)
+            .background(
+                granted ? Color.green.opacity(0.1) : Color.primary.opacity(0.045),
+                in: Capsule()
+            )
+            .overlay(
+                Capsule().stroke(granted ? Color.green.opacity(0.22) : surfaceStroke, lineWidth: 0.5)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
     private var pairingCard: some View {
-        VStack(alignment:.leading, spacing:8) {
-            Text(store.text("Compare this code on both Macs", "比较两台 Mac 上的配对码")).font(.caption).bold()
-            Text(store.pairingCode).font(.system(size:27, weight:.semibold, design:.monospaced)).tracking(4).frame(maxWidth:.infinity)
-            Text(store.text("Approve on both Macs only if the codes match.", "确认两边配对码相同后，分别点击允许配对。")).font(.caption2).foregroundStyle(.secondary)
-            if store.identityChanged { Text(store.text("This Mac's identity changed. Confirm the new code carefully.", "对方设备身份已变化，请重新核对配对码。")).font(.caption2).foregroundStyle(.orange) }
-            HStack { Button(store.text("Disconnect", "断开")) { store.disconnect() }; Spacer(); Button(store.localPairApproved ? store.text("Waiting for peer", "等待对方确认") : store.text("Allow pairing", "允许配对")) { store.approvePairing() }.buttonStyle(.borderedProminent).disabled(store.localPairApproved) }
-        }.padding(12).background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius:10))
+        VStack(alignment: .leading, spacing: 8) {
+            Text(store.text("Compare code on both Macs", "核对两台 Mac 上的配对码"))
+                .font(.system(size: 12, weight: .semibold))
+            Text(store.pairingCode)
+                .font(.system(size: 26, weight: .semibold, design: .monospaced))
+                .tracking(4)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 2)
+            if store.identityChanged {
+                Text(store.text(
+                    "The other Mac's identity changed. Confirm the new code carefully.",
+                    "对方设备身份已变化，请重新核对配对码。"
+                ))
+                .font(.system(size: 11))
+                .foregroundStyle(.orange)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 8) {
+                Button(store.text("Disconnect", "断开")) {
+                    store.disconnect()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                Spacer()
+                Button(store.localPairApproved
+                       ? store.text("Waiting for peer", "等待对方确认")
+                       : store.text("Allow pairing", "允许配对")) {
+                    store.approvePairing()
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .disabled(store.localPairApproved)
+            }
+        }
+        .padding(10)
+        .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.accentColor.opacity(0.25), lineWidth: 0.5))
+    }
+
+    private var hairlineDivider: some View {
+        Rectangle()
+            .fill(surfaceStroke)
+            .frame(height: 0.5)
+            .padding(.leading, 10)
     }
 }

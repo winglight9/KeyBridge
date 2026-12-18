@@ -36,7 +36,8 @@ public struct InputPacket: Codable, Equatable {
     public var isValid: Bool {
         guard dx.isFinite && dy.isFinite && abs(dx) <= 4096 && abs(dy) <= 4096 &&
         (kind != .key || (0...127).contains(code)) &&
-        (kind != .button || (0...2).contains(code)) else { return false }
+        (kind != .button || (0...2).contains(code)) &&
+        ((kind != .move && kind != .scroll) || code == 0) else { return false }
         if kind == .gesture {
             guard NativeGestureEvent.eventTypes.contains(UInt32(clamping:code)), !down, !isRepeat, dx == 0, dy == 0,
                   let nativeEvent else { return false }

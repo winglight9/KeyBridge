@@ -4,6 +4,7 @@ import CoreBluetooth
 final class BluetoothTransport: NSObject, BridgeTransport, CBCentralManagerDelegate, CBPeripheralManagerDelegate, CBPeripheralDelegate {
     static let serviceID = CBUUID(string: "8B1909B4-CE0C-41CD-81FC-B943CD492E5A")
     static let streamID = CBUUID(string: "634A25C5-73C8-4AD6-B9F6-F1C77E907B42")
+    private static let maxDiscoveredPeers = 64
     var onDevices: (([DiscoveredDevice]) -> Void)?
     var onLink: ((DataLink) -> Void)?
     var onStatus: ((String) -> Void)?
@@ -21,6 +22,7 @@ final class BluetoothTransport: NSObject, BridgeTransport, CBCentralManagerDeleg
     private var isCentral = false
     private var running = false
     private var earlyNotifications: [Data] = []
+    private var recentSubscriptions: [TimeInterval] = []
 
     func start() {
         stop(); running = true
@@ -37,6 +39,9 @@ final class BluetoothTransport: NSObject, BridgeTransport, CBCentralManagerDeleg
     func peripheralManagerDidUpdateState(_ peripheral: CBPeripheralManager) {
         guard running else { return }
         if peripheral.state == .poweredOn {
+            // CoreBluetooth `.writeEncryptionRequired` forces OS-level SMP bonding between Macs,
+            // which breaks unbonded macOS-to-macOS discovery/pairing. Traffic is end-to-end encrypted
+            // and authenticated in SecureSession; inbound subscriptions are rate-limited below.
             let stream = CBMutableCharacteristic(type: Self.streamID, properties: [.write, .writeWithoutResponse, .notify], value: nil, permissions: [.writeable])
             localStream = stream
             let service = CBMutableService(type: Self.serviceID, primary: true); service.characteristics = [stream]
@@ -60,13 +65,28 @@ final class BluetoothTransport: NSObject, BridgeTransport, CBCentralManagerDeleg
     func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral, advertisementData: [String : Any], rssi RSSI: NSNumber) {
         guard running else { return }
         let id = peripheral.identifier.uuidString
+        if peers[id] == nil && peers.count >= Self.maxDiscoveredPeers {
+            if let evict = peers.keys.first(where: { $0 != selected?.identifier.uuidString }) {
+                peers.removeValue(forKey: evict)
+                names.removeValue(forKey: evict)
+            } else {
+                return
+            }
+        }
         peers[id] = peripheral
-        names[id] = UserDefaults.standard.string(forKey:"bluetooth-name." + id) ?? advertisementData[CBAdvertisementDataLocalNameKey] as? String ?? peripheral.name ?? "Nearby Mac · " + String(id.suffix(4))
+        let rawName = UserDefaults.standard.string(forKey:"bluetooth-name." + id) ?? advertisementData[CBAdvertisementDataLocalNameKey] as? String ?? peripheral.name ?? "Nearby Mac · " + String(id.suffix(4))
+        names[id] = String(rawName.prefix(128))
         onDevices?(names.map { DiscoveredDevice(id: $0.key, name: $0.value) }.sorted { $0.name < $1.name })
     }
     func connect(_ id: String) {
         guard running, central?.state == .poweredOn, let peripheral = peers[id] else { onStatus?("Bluetooth device is unavailable"); return }
-        link?.close("Replaced connection"); link = nil; queue.removeAll(); queuedBytes = 0
+        let oldLink = link; link = nil; oldLink?.close("Replaced connection")
+        if let old = selected {
+            old.delegate = nil
+            central?.cancelPeripheralConnection(old)
+        }
+        selected = nil; remoteStream = nil; subscriber = nil
+        clearQueue()
         selected = peripheral; isCentral = true; peripheral.delegate = self
         central?.connect(peripheral, options: nil); onStatus?("Connecting Bluetooth")
     }
@@ -75,18 +95,23 @@ final class BluetoothTransport: NSObject, BridgeTransport, CBCentralManagerDeleg
         peripheral.discoverServices([Self.serviceID])
     }
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
+        guard running, peripheral == selected else { return }
+        peripheral.delegate = nil; selected = nil; remoteStream = nil; clearQueue()
         onStatus?(error?.localizedDescription ?? "Bluetooth connection failed")
-        link?.close("Bluetooth connection failed")
+        if isCentral { link?.close("Bluetooth connection failed") }
     }
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
         guard peripheral == selected else { return }
-        link?.close(error?.localizedDescription ?? "Bluetooth disconnected"); selected = nil; remoteStream = nil
+        peripheral.delegate = nil; selected = nil; remoteStream = nil
+        if isCentral { link?.close(error?.localizedDescription ?? "Bluetooth disconnected") }
     }
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
+        guard running, peripheral == selected else { return }
         if let error { onStatus?(error.localizedDescription); return }
         for service in peripheral.services ?? [] where service.uuid == Self.serviceID { peripheral.discoverCharacteristics([Self.streamID], for: service) }
     }
     func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
+        guard running, peripheral == selected else { return }
         if let error { onStatus?(error.localizedDescription); return }
         if let characteristic = service.characteristics?.first(where: { $0.uuid == Self.streamID }) {
             remoteStream = characteristic; peripheral.setNotifyValue(true, for: characteristic)
@@ -96,10 +121,19 @@ final class BluetoothTransport: NSObject, BridgeTransport, CBCentralManagerDeleg
         guard running, peripheral == selected, characteristic == remoteStream else { return }
         if let error { onStatus?(error.localizedDescription); return }
         guard characteristic.isNotifying else { link?.close("Bluetooth notifications unavailable"); return }
+        let oldLink = link; link = nil; oldLink?.close("Replaced connection")
+        subscriber = nil; queue.removeAll(); queuedBytes = 0
         let link = DataLink(name: names[peripheral.identifier.uuidString] ?? "Bluetooth Mac")
         self.link = link; isCentral = true
-        link.writer = { [weak self] data in self?.enqueue(data, mtu: peripheral.maximumWriteValueLength(for: .withoutResponse)) }
-        link.closer = { [weak self, weak peripheral] in if let peripheral { self?.central?.cancelPeripheralConnection(peripheral) }; self?.clearQueue() }
+        link.writer = { [weak self, weak link] data in
+            guard let self, let link, self.link === link else { return }
+            self.enqueue(data, mtu: peripheral.maximumWriteValueLength(for: .withoutResponse))
+        }
+        link.closer = { [weak self, weak link, weak peripheral] in
+            if let peripheral { self?.central?.cancelPeripheralConnection(peripheral) }
+            guard let self, let link, self.link === link else { return }
+            self.link = nil; self.clearQueue()
+        }
         onLink?(link)
         let early = earlyNotifications; earlyNotifications.removeAll()
         for data in early { link.receive(data) }
@@ -117,23 +151,53 @@ final class BluetoothTransport: NSObject, BridgeTransport, CBCentralManagerDeleg
     func peripheralManager(_ peripheral: CBPeripheralManager, central: CBCentral, didSubscribeTo characteristic: CBCharacteristic) {
         guard running, characteristic.uuid == Self.streamID else { return }
         guard link == nil || link?.closed == true else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        recentSubscriptions.removeAll { now - $0 > 10 }
+        guard recentSubscriptions.count < 8, now - (recentSubscriptions.last ?? -1) >= 0.25 else { return }
+        recentSubscriptions.append(now)
+        let oldLink = link; link = nil; oldLink?.close("Replaced connection")
+        if let old = selected {
+            old.delegate = nil
+            self.central?.cancelPeripheralConnection(old)
+        }
+        selected = nil; remoteStream = nil; clearQueue()
         subscriber = central; isCentral = false
         peripheral.setDesiredConnectionLatency(.low, for:central)
         let link = DataLink(name: "Bluetooth Mac"); self.link = link
-        link.writer = { [weak self] data in self?.enqueue(data, mtu: central.maximumUpdateValueLength) }
-        link.closer = { [weak self] in self?.subscriber = nil; self?.clearQueue() }
+        link.writer = { [weak self, weak link] data in
+            guard let self, let link, self.link === link else { return }
+            self.enqueue(data, mtu: central.maximumUpdateValueLength)
+        }
+        link.closer = { [weak self, weak link] in
+            guard let self, let link, self.link === link else { return }
+            self.link = nil; self.subscriber = nil; self.clearQueue()
+        }
         onLink?(link)
     }
     func peripheralManager(_ peripheral: CBPeripheralManager, central: CBCentral, didUnsubscribeFrom characteristic: CBCharacteristic) {
-        if central.identifier == subscriber?.identifier { link?.close("Bluetooth peer disconnected"); subscriber = nil }
+        if central.identifier == subscriber?.identifier {
+            subscriber = nil
+            if !isCentral { link?.close("Bluetooth peer disconnected") }
+        }
     }
     func peripheralManager(_ peripheral: CBPeripheralManager, didReceiveWrite requests: [CBATTRequest]) {
+        guard let first = requests.first else { return }
+        var values: [Data] = []
+        values.reserveCapacity(requests.count)
         for request in requests {
-            guard running, request.characteristic.uuid == Self.streamID, request.central.identifier == subscriber?.identifier, request.offset == 0, let value = request.value else {
-                peripheral.respond(to: request, withResult: .writeNotPermitted); continue
+            guard running,
+                  request.characteristic.uuid == Self.streamID,
+                  request.central.identifier == subscriber?.identifier,
+                  request.offset == 0,
+                  let value = request.value,
+                  value.count <= 65_540 else {
+                peripheral.respond(to: first, withResult: .writeNotPermitted)
+                return
             }
-            peripheral.respond(to: request, withResult: .success); link?.receive(value)
+            values.append(value)
         }
+        peripheral.respond(to: first, withResult: .success)
+        for value in values { link?.receive(value) }
     }
     func peripheralManagerIsReady(toUpdateSubscribers peripheral: CBPeripheralManager) { pump() }
     private func enqueue(_ data: Data, mtu: Int) {
@@ -169,10 +233,10 @@ final class BluetoothTransport: NSObject, BridgeTransport, CBCentralManagerDeleg
     func stop() {
         running = false
         link?.close(); link = nil
-        if let selected { central?.cancelPeripheralConnection(selected) }
+        if let selected { selected.delegate = nil; central?.cancelPeripheralConnection(selected) }
         central?.stopScan(); server?.stopAdvertising(); server?.removeAllServices()
         selected = nil; subscriber = nil; remoteStream = nil; localStream = nil
-        peers.removeAll(); names.removeAll(); clearQueue(); onDevices?([])
+        peers.removeAll(); names.removeAll(); recentSubscriptions.removeAll(); clearQueue(); onDevices?([])
         central = nil; server = nil
     }
 }

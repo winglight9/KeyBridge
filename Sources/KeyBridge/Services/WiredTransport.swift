@@ -20,6 +20,9 @@ final class WiredTransport: BridgeTransport {
     private var interfaceName: String?
     private var active: DataLink?
     private var generation = UUID()
+    private var runToken = UUID()
+    private var snapshotInFlight = false
+    private var pendingRefresh = false
     private var running = false
     private var poller: Timer?
     private var snapshot = WiredSystemSnapshot(configurationAvailable: false, bridges: [])
@@ -65,20 +68,40 @@ final class WiredTransport: BridgeTransport {
     }
 
     func start() {
-        stop(); running = true
+        stop(); running = true; runToken = UUID()
         let monitor = NWPathMonitor(); self.monitor = monitor
         monitor.pathUpdateHandler = { [weak self] path in
-            DispatchQueue.main.async { self?.update(path) }
+            DispatchQueue.main.async { self?.refresh(path) }
         }
         monitor.start(queue: queue)
         poller = Timer(timeInterval: 2, repeats: true) { [weak self] _ in
-            guard let self, let path = self.monitor?.currentPath else { return }; self.update(path)
+            guard let self, let path = self.monitor?.currentPath else { return }; self.refresh(path)
         }
         if let poller { RunLoop.main.add(poller, forMode: .common) }
     }
-    private func update(_ path: NWPath) {
+    private func refresh(_ path: NWPath) {
         guard running else { return }
-        snapshot = WiredSystemSnapshot.read()
+        if snapshotInFlight { pendingRefresh = true; return }
+        snapshotInFlight = true
+        let token = runToken
+        queue.async { [weak self] in
+            let snapshot = WiredSystemSnapshot.read()
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.snapshotInFlight = false
+                guard self.running, self.runToken == token else { self.pendingRefresh = false; return }
+                let latestPath = self.monitor?.currentPath ?? path
+                self.update(latestPath, snapshot: snapshot)
+                if self.pendingRefresh {
+                    self.pendingRefresh = false
+                    self.refresh(latestPath)
+                }
+            }
+        }
+    }
+    private func update(_ path: NWPath, snapshot: WiredSystemSnapshot) {
+        guard running else { return }
+        self.snapshot = snapshot
         let diagnosis = snapshot.diagnosis
         guard diagnosis.stage == .ready else {
             stopInterfaceResolver()
@@ -89,13 +112,16 @@ final class WiredTransport: BridgeTransport {
         }
         let candidate = path.availableInterfaces.first(where: { $0.name == diagnosis.interfaceName })
             ?? interfaceResolver?.currentPath?.availableInterfaces.first(where: { $0.name == diagnosis.interfaceName })
+            ?? (resolvedInterface?.name == diagnosis.interfaceName ? resolvedInterface : nil)
         guard let interface = candidate else {
+            resolvedInterface = nil
             if let name = diagnosis.interfaceName { resolveInterface(named: name) }
             if interfaceName != nil { stopNetwork(); active?.close("Wired link disconnected"); active = nil }
             interfaceName = nil
             report("Thunderbolt has a network address, but its interface is unavailable to the app. Retry or copy diagnostics."); return
         }
         resolvedInterface = interface
+        cancelInterfaceResolver()
         guard interface.name != interfaceName else { reportDiscovery(); return }
         stopNetwork(); interfaceName = interface.name
         discoveryBegan = ProcessInfo.processInfo.systemUptime
@@ -109,7 +135,7 @@ final class WiredTransport: BridgeTransport {
             let server = try NWListener(using: params, on: .any)
             server.service = NWListener.Service(name: IdentityVault.networkName, type: "_keybridge._tcp")
             server.newConnectionHandler = { [weak self] connection in
-                DispatchQueue.main.async { guard self?.generation == token else { connection.cancel(); return }; self?.accept(connection, name: "Incoming direct link") }
+                DispatchQueue.main.async { guard let self, self.generation == token else { connection.cancel(); return }; self.accept(connection, name: "Incoming direct link", replaceActive: false) }
             }
             server.stateUpdateHandler = { [weak self] state in
                 switch state {
@@ -166,14 +192,18 @@ final class WiredTransport: BridgeTransport {
             DispatchQueue.main.async {
                 guard let self, let resolver, self.running, self.interfaceResolver === resolver,
                       let path = self.monitor?.currentPath else { return }
-                self.update(path)
+                self.refresh(path)
             }
         }
         resolver.start(queue: queue)
     }
-    private func stopInterfaceResolver() {
+    private func cancelInterfaceResolver() {
         interfaceResolver?.cancel(); interfaceResolver = nil
-        resolvingInterfaceName = nil; resolvedInterface = nil
+        resolvingInterfaceName = nil
+    }
+    private func stopInterfaceResolver() {
+        cancelInterfaceResolver()
+        resolvedInterface = nil
     }
     func connect(_ id: String) {
         guard let endpoint = results[id], let interface = resolvedInterface, interface.name == interfaceName else {
@@ -181,10 +211,13 @@ final class WiredTransport: BridgeTransport {
         }
         let params = NWParameters.tcp; params.requiredInterface = interface; params.includePeerToPeer = false
         if let options = params.defaultProtocolStack.transportProtocol as? NWProtocolTCP.Options { options.noDelay = true }
-        accept(NWConnection(to: endpoint, using: params), name: String(describing: endpoint))
+        accept(NWConnection(to: endpoint, using: params), name: String(describing: endpoint), replaceActive: true)
     }
-    private func accept(_ connection: NWConnection, name: String) {
-        active?.close("Replaced connection")
+    private func accept(_ connection: NWConnection, name: String, replaceActive: Bool = false) {
+        if let existing = active, !existing.closed {
+            guard replaceActive else { connection.cancel(); return }
+            existing.close("Replaced connection")
+        }
         let link = DataLink(name: name); active = link
         link.writer = { [weak link] data in
             guard let link else { return }
@@ -194,7 +227,10 @@ final class WiredTransport: BridgeTransport {
                 DispatchQueue.main.async { link?.queuedBytes -= data.count; if let error { link?.close(error.localizedDescription) } }
             })
         }
-        link.closer = { connection.cancel() }
+        link.closer = { [weak self, weak link] in
+            connection.cancel()
+            if let self, let link, self.active === link { self.active = nil }
+        }
         var opened = false
         connection.stateUpdateHandler = { [weak self, weak link] state in
             DispatchQueue.main.async {
@@ -224,7 +260,8 @@ final class WiredTransport: BridgeTransport {
         }
     }
     func stop() {
-        running = false; poller?.invalidate(); poller = nil; generation = UUID(); monitor?.cancel(); monitor = nil
+        running = false; runToken = UUID(); pendingRefresh = false
+        poller?.invalidate(); poller = nil; generation = UUID(); monitor?.cancel(); monitor = nil
         stopInterfaceResolver()
         stopNetwork(); active?.close(); active = nil; interfaceName = nil; lastStatus = ""
     }

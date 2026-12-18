@@ -87,7 +87,7 @@ final class MicrophoneCapture {
                 object: engine, queue: .main) { [weak self] _ in
                     self?.fail("Microphone device changed. Start sharing again.", token: token)
                 }
-            engine.prepare(); try engine.start(); isRunning = true
+            engine.prepare(); try engine.start(); try Self.rejectVirtualDefaultInput(); isRunning = true
             completion(.success(()))
         } catch {
             stop(); completion(.failure(error))
@@ -105,7 +105,14 @@ final class MicrophoneCapture {
         onFrame = nil; onFailure = nil
     }
     private func enqueue(_ original: AVAudioPCMBuffer, token: UUID, conversion: Conversion) {
-        guard original.frameLength > 0, original.frameLength <= 8_192 else { return }
+        guard original.frameLength > 0 else { return }
+        let maxFrames = max(8_192, Int(ceil(original.format.sampleRate * 0.5)))
+        guard Int(original.frameLength) <= maxFrames else {
+            lock.lock()
+            if active && generation == token { counts["droppedInputBuffers", default: 0] += 1 }
+            lock.unlock()
+            return
+        }
         lock.lock(); let valid = active && generation == token; lock.unlock()
         guard valid, let copy = AVAudioPCMBuffer(pcmFormat: original.format, frameCapacity: original.frameLength) else { return }
         copy.frameLength = original.frameLength
@@ -196,17 +203,17 @@ final class MicrophoneCapture {
         guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &device) == noErr,
               device != kAudioObjectUnknown else { throw BridgeError.invalid("No default microphone input device") }
         for selector in [kAudioDevicePropertyDeviceUID, kAudioObjectPropertyName] {
-            var value: CFString = "" as CFString
-            var valueSize = UInt32(MemoryLayout<CFString>.size)
+            var value: Unmanaged<CFString>?
+            var valueSize = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
             var field = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal,
                 mElement: kAudioObjectPropertyElementMain)
             let status = withUnsafeMutablePointer(to: &value) { pointer in
                 AudioObjectGetPropertyData(device, &field, 0, nil, &valueSize, pointer)
             }
-            guard status == noErr else {
+            guard status == noErr, let value else {
                 throw BridgeError.invalid("Cannot verify microphone input device")
             }
-            let name = (value as String).lowercased()
+            let name = (value.takeRetainedValue() as String).lowercased()
             if name.contains("keybridge") || name.contains("键桥") {
                 throw BridgeError.invalid("Choose a physical microphone as the default input before sharing. KeyBridge Microphone cannot capture itself.")
             }

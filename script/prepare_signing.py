@@ -20,21 +20,32 @@ def run(args):
     if result.returncode:
         raise RuntimeError(result.stderr.strip() or f'Command failed: {args[0]}')
     return result.stdout
+private_key=directory/'private.pem'
+identity_p12=directory/'identity.p12'
 if not keychain.exists():
     config=directory/'certificate.cnf'
     config.write_text('[req]\nprompt=no\ndistinguished_name=dn\nx509_extensions=ext\n[dn]\nCN=KeyBridge Local Development\n[ext]\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=codeSigning\nsubjectKeyIdentifier=hash\n')
-    run(['/usr/bin/openssl','req','-new','-newkey','rsa:2048','-nodes','-x509','-sha256','-days','3650','-config',str(config),'-keyout',str(directory/'private.pem'),'-out',str(directory/'certificate.pem')])
-    os.chmod(directory/'private.pem',0o600)
-    run(['/usr/bin/openssl','pkcs12','-export','-inkey',str(directory/'private.pem'),'-in',str(directory/'certificate.pem'),'-out',str(directory/'identity.p12'),'-passout','file:'+str(password_file)])
-    os.chmod(directory/'identity.p12',0o600)
-    original=shlex.split(run(['/usr/bin/security','list-keychains','-d','user']))
     try:
-        run(['/usr/bin/security','create-keychain','-p',password,str(keychain)])
-        run(['/usr/bin/security','unlock-keychain','-p',password,str(keychain)])
-        run(['/usr/bin/security','import',str(directory/'identity.p12'),'-k',str(keychain),'-P',password,'-T','/usr/bin/codesign'])
-        run(['/usr/bin/security','set-key-partition-list','-S','apple-tool:,apple:,codesign:','-s','-k',password,str(keychain)])
+        run(['/usr/bin/openssl','req','-new','-newkey','rsa:2048','-nodes','-x509','-sha256','-days','3650','-config',str(config),'-keyout',str(private_key),'-out',str(directory/'certificate.pem')])
+        os.chmod(private_key,0o600)
+        run(['/usr/bin/openssl','pkcs12','-export','-inkey',str(private_key),'-in',str(directory/'certificate.pem'),'-out',str(identity_p12),'-passout','file:'+str(password_file)])
+        os.chmod(identity_p12,0o600)
+        original=shlex.split(run(['/usr/bin/security','list-keychains','-d','user']))
+        try:
+            run(['/usr/bin/security','create-keychain','-p',password,str(keychain)])
+            run(['/usr/bin/security','unlock-keychain','-p',password,str(keychain)])
+            run(['/usr/bin/security','import',str(identity_p12),'-k',str(keychain),'-P',password,'-T','/usr/bin/codesign'])
+            run(['/usr/bin/security','set-key-partition-list','-S','apple-tool:,apple:,codesign:','-s','-k',password,str(keychain)])
+        finally:
+            run(['/usr/bin/security','list-keychains','-d','user','-s',*original])
     finally:
-        run(['/usr/bin/security','list-keychains','-d','user','-s',*original])
+        for secret in (private_key, identity_p12):
+            if secret.exists():
+                secret.unlink()
+else:
+    for secret in (private_key, identity_p12):
+        if secret.exists():
+            secret.unlink()
 run(['/usr/bin/security','unlock-keychain','-p',password,str(keychain)])
 run(['/usr/bin/security','set-keychain-settings','-lut','21600',str(keychain)])
 fingerprint=run(['/usr/bin/openssl','x509','-in',str(directory/'certificate.pem'),'-noout','-sha1','-fingerprint']).strip().split('=')[-1].replace(':','')
