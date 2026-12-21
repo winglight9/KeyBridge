@@ -280,7 +280,6 @@ final class BridgeStore: ObservableObject {
         return values
     }
     var ready: Bool { session?.ready == true }
-    var routeLocked: Bool { ready && route != nil && sourceID != targetID }
     var status: String {
         switch phase {
         case .searching: return text("Looking for devices", "正在发现设备")
@@ -299,12 +298,10 @@ final class BridgeStore: ObservableObject {
         return text("Input stays on its source Mac.", "键盘与触摸板保留在来源 Mac 上。")
     }
     func chooseSource(_ id: String) {
-        guard !routeLocked else { return }
         if id.hasPrefix("discovery:") { connectDiscovery(String(id.dropFirst(10)), intent: "source"); return }
         sourceID = id; applySelection()
     }
     func chooseTarget(_ id: String) {
-        guard !routeLocked else { return }
         if id.hasPrefix("discovery:") { connectDiscovery(String(id.dropFirst(10)), intent: "target"); return }
         targetID = id; applySelection()
     }

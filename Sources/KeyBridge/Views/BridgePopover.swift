@@ -45,7 +45,6 @@ struct BridgePopover: View {
             }
 
             routeCard
-                .disabled(store.routeLocked)
 
             if !store.pairingCode.isEmpty {
                 pairingCard
@@ -126,19 +125,6 @@ struct BridgePopover: View {
                 selection: Binding(get: { store.targetID }, set: store.chooseTarget),
                 source: false
             )
-            if store.routeLocked {
-                hairlineDivider
-                HStack(spacing: 5) {
-                    Image(systemName: "lock.fill")
-                        .font(.system(size: 10))
-                    Text(store.text("Host and guest locked until disconnected", "主-客关系已锁定，断开连接后可重新选择"))
-                        .font(.system(size: 10.5))
-                }
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-            }
         }
         .background(surfaceFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(surfaceStroke, lineWidth: 0.5))
