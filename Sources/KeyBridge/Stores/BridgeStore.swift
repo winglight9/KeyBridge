@@ -220,11 +220,13 @@ final class BridgeStore: ObservableObject {
         })
         workspaceObservers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
-            self.screenAsleep = true; self.refreshSessionSuspension()
+            self.screenAsleep = true
         })
         workspaceObservers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
-            self.screenAsleep = false; self.refreshSessionSuspension()
+            self.screenAsleep = false
+            self.sessionInactive = Self.sessionIsLocked
+            self.refreshSessionSuspension()
         })
         workspaceObservers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.sessionDidResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
@@ -494,7 +496,7 @@ final class BridgeStore: ObservableObject {
         if incoming == route {
             if let revision { rememberSelection(incoming, modifiedAt: revision) }
             guard incoming.source != incoming.target else { return }
-            guard !sessionInactive, !screenAsleep else {
+            guard !sessionInactive else {
                 forwardingSuspendedForSession = true
                 forwardingSuspendedRoute = incoming
                 return
@@ -530,7 +532,7 @@ final class BridgeStore: ObservableObject {
         guard let peer, [local.id, peer.id].contains(route.source), [local.id, peer.id].contains(route.target) else { return }
         self.route = route; sourceID = route.source; targetID = route.target; error = ""
         guard route.source != route.target else { return }
-        guard !sessionInactive, !screenAsleep else {
+        guard !sessionInactive else {
             forwardingSuspendedForSession = true
             forwardingSuspendedRoute = route
             return
@@ -591,7 +593,7 @@ final class BridgeStore: ObservableObject {
             if let route = message.route { receiveSelection(route, revision: message.stamp) }
         case .routeReady:
             guard let incoming = message.route, incoming == route, incoming.source == local.id, ready else { return }
-            guard !sessionInactive, !screenAsleep else {
+            guard !sessionInactive else {
                 forwardingSuspendedForSession = true
                 forwardingSuspendedRoute = incoming
                 return
@@ -610,7 +612,7 @@ final class BridgeStore: ObservableObject {
         case .routeActive:
             if message.route == route, route?.target == local.id {
                 error = ""
-                if sessionInactive || screenAsleep {
+                if sessionInactive {
                     forwardingSuspendedForSession = true
                     forwardingSuspendedRoute = message.route
                     forwarding = false
@@ -1216,7 +1218,7 @@ final class BridgeStore: ObservableObject {
     }
     private func refreshSourceMicrophoneSuspension() {
         guard let id = outgoingMicrophone else { return }
-        let suspended = screenAsleep || sessionInactive
+        let suspended = sessionInactive
         guard suspended != microphonePaused else { return }
         let wasSuspended = microphonePaused
         microphonePaused = suspended
@@ -1236,7 +1238,7 @@ final class BridgeStore: ObservableObject {
         }
     }
     private func refreshSessionSuspension() {
-        let suspended = screenAsleep || sessionInactive
+        let suspended = sessionInactive
         refreshSourceMicrophoneSuspension()
         if suspended {
             suspendForwardingForSession()
@@ -1276,7 +1278,7 @@ final class BridgeStore: ObservableObject {
         }
     }
     private func restoreSuspendedForwardingIfPossible() {
-        guard ready, phase == .connected, !sessionInactive, !screenAsleep,
+        guard ready, phase == .connected, !sessionInactive,
               !forwardingSuspendedForSession, !forwardingSuspendedForLink,
               let suspendedRoute = forwardingSuspendedRoute,
               validSelection(suspendedRoute) else { return }
