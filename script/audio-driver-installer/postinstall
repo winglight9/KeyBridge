@@ -5,12 +5,23 @@ set -eu
 KEYBRIDGE_AUDIO_UID="$(/usr/bin/id -u _coreaudiod 2>/dev/null || true)"
 if [ -z "$KEYBRIDGE_AUDIO_UID" ]; then exit 0; fi
 /bin/ps -axo pid=,uid=,comm= | /usr/bin/awk -v audio_uid="$KEYBRIDGE_AUDIO_UID" '
-    $2 == audio_uid && $0 ~ /Core Audio Driver \(KeyBridgeMicrophone\.driver\)$/ { print $1 }
+    {
+        pid = $1
+        uid = $2
+        line = $0
+        sub(/^[[:space:]]*[0-9]+[[:space:]]+[0-9]+[[:space:]]+/, "", line)
+        if (uid == audio_uid && line == "Core Audio Driver (KeyBridgeMicrophone.driver)") print pid
+    }
 ' | while IFS= read -r KEYBRIDGE_AUDIO_PID; do
     # Recheck the process immediately before signalling it; do not use broad killall.
     KEYBRIDGE_AUDIO_CURRENT="$(/bin/ps -p "$KEYBRIDGE_AUDIO_PID" -o uid=,comm= || true)"
     if printf '%s\n' "$KEYBRIDGE_AUDIO_CURRENT" | /usr/bin/awk -v audio_uid="$KEYBRIDGE_AUDIO_UID" '
-        $1 == audio_uid && $0 ~ /Core Audio Driver \(KeyBridgeMicrophone\.driver\)$/ { found=1 }
+        {
+            uid = $1
+            line = $0
+            sub(/^[[:space:]]*[0-9]+[[:space:]]+/, "", line)
+            if (uid == audio_uid && line == "Core Audio Driver (KeyBridgeMicrophone.driver)") found=1
+        }
         END { exit !found }
     '; then
         printf 'Reloading KeyBridge microphone helper (PID %s).\n' "$KEYBRIDGE_AUDIO_PID"

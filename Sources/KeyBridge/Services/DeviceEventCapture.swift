@@ -19,14 +19,24 @@ private final class PhysicalEventSource {
     private let sender: SenderID
     private let children: Children?
     init() throws {
-        guard let cg = dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics",RTLD_LAZY),
-              let io = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit",RTLD_LAZY) else { throw BridgeError.invalid("Physical input identification unavailable") }
-        handles = [cg,io]
+        var opened: [UnsafeMutableRawPointer] = []
+        var committed = false
+        defer { if !committed { for handle in opened { dlclose(handle) } } }
+        guard let cg = dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics",RTLD_LAZY) else {
+            throw BridgeError.invalid("Physical input identification unavailable")
+        }
+        opened.append(cg)
+        guard let io = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit",RTLD_LAZY) else {
+            throw BridgeError.invalid("Physical input identification unavailable")
+        }
+        opened.append(io)
         guard let c = dlsym(cg,"CGEventCopyIOHIDEvent"), let s = dlsym(io,"IOHIDEventGetSenderID") else {
             throw BridgeError.invalid("Physical input identification unavailable")
         }
+        handles = opened
         copy = unsafeBitCast(c,to:CopyEvent.self); sender = unsafeBitCast(s,to:SenderID.self)
         if let p = dlsym(io,"IOHIDEventGetChildren") { children = unsafeBitCast(p,to:Children.self) } else { children = nil }
+        committed = true
     }
     func identifiers(_ event: CGEvent) -> Set<UInt64> {
         guard let hid = copy(Unmanaged.passUnretained(event).toOpaque()) else { return [] }
@@ -62,10 +72,12 @@ private final class CaptureContext {
     let onInput: (InputPacket) -> Void
     var localPointer: CGPoint
     var lastPhysicalGestureAt = -Double.infinity
+    let exited = DispatchGroup()
 
     private let lock = NSLock()
     private var active = true
     private var loop: CFRunLoop?
+    private var pressedModifiers = Set<Int>()
 
     init(
         generation: UInt64,
@@ -121,6 +133,36 @@ private final class CaptureContext {
         }
         return wasActive
     }
+
+    func modifierDown(code: Int, flags: CGEventFlags) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        let down: Bool
+        switch code {
+        case 57: down = flags.contains(.maskAlphaShift)
+        case 63: down = flags.contains(.maskSecondaryFn)
+        case 56: down = resolvePaired(code: 56, sibling: 60, flags: flags, aggregate: .maskShift, sideMask: 0x00000002, pairMask: 0x00000006)
+        case 60: down = resolvePaired(code: 60, sibling: 56, flags: flags, aggregate: .maskShift, sideMask: 0x00000004, pairMask: 0x00000006)
+        case 59: down = resolvePaired(code: 59, sibling: 62, flags: flags, aggregate: .maskControl, sideMask: 0x00000001, pairMask: 0x00002001)
+        case 62: down = resolvePaired(code: 62, sibling: 59, flags: flags, aggregate: .maskControl, sideMask: 0x00002000, pairMask: 0x00002001)
+        case 58: down = resolvePaired(code: 58, sibling: 61, flags: flags, aggregate: .maskAlternate, sideMask: 0x00000020, pairMask: 0x00000060)
+        case 61: down = resolvePaired(code: 61, sibling: 58, flags: flags, aggregate: .maskAlternate, sideMask: 0x00000040, pairMask: 0x00000060)
+        case 55: down = resolvePaired(code: 55, sibling: 54, flags: flags, aggregate: .maskCommand, sideMask: 0x00000008, pairMask: 0x00000018)
+        case 54: down = resolvePaired(code: 54, sibling: 55, flags: flags, aggregate: .maskCommand, sideMask: 0x00000010, pairMask: 0x00000018)
+        default: down = !pressedModifiers.contains(code)
+        }
+        if down { pressedModifiers.insert(code) } else { pressedModifiers.remove(code) }
+        return down
+    }
+
+    private func resolvePaired(code: Int, sibling: Int, flags: CGEventFlags, aggregate: CGEventFlags, sideMask: UInt64, pairMask: UInt64) -> Bool {
+        guard flags.contains(aggregate) else {
+            pressedModifiers.remove(code)
+            pressedModifiers.remove(sibling)
+            return false
+        }
+        let raw = flags.rawValue
+        return (raw & pairMask) != 0 ? (raw & sideMask) != 0 : !pressedModifiers.contains(code)
+    }
 }
 
 final class DeviceEventCapture {
@@ -129,7 +171,9 @@ final class DeviceEventCapture {
     private var generation: UInt64 = 0
     private var lease = 0.0
     private var currentContext: CaptureContext?
+    private var lastContext: CaptureContext?
     private var counters = ["keyboard":0,"trackpad":0,"excluded":0,"unidentified":0]
+    private var dynamicCounterKeys: [String: Set<String>] = [:]
     var statistics: [String:Int] {
         lock.lock(); defer { lock.unlock() }
         return counters
@@ -153,8 +197,11 @@ final class DeviceEventCapture {
         lock.lock()
         generation &+= 1
         let sessionGeneration = generation
+        let contextToStop = currentContext
+        let previous = lastContext
         lease = ProcessInfo.processInfo.systemUptime
         counters = ["keyboard":0,"trackpad":0,"excluded":0,"unidentified":0]
+        dynamicCounterKeys = [:]
         let context = CaptureContext(
             generation: sessionGeneration,
             owner: self,
@@ -166,10 +213,25 @@ final class DeviceEventCapture {
             localPointer: localPointer,
             onInput: onInput
         )
+        context.exited.enter()
         currentContext = context
+        lastContext = context
         lock.unlock()
+        contextToStop?.invalidate()
         let thread = Thread { [weak self] in
-            guard let self else {
+            defer {
+                self?.clearLastContext(context)
+                context.exited.leave()
+            }
+            if let previous, previous.exited.wait(timeout: .now() + .seconds(2)) == .timedOut {
+                context.invalidate()
+                self?.clearCurrentContext(context)
+                DispatchQueue.main.async { completion(.failure(BridgeError.invalid("Previous input session is still closing"))) }
+                return
+            }
+            guard let self, context.isActive else {
+                context.invalidate()
+                self?.clearCurrentContext(context)
                 DispatchQueue.main.async { completion(.failure(BridgeError.invalid("Input capture was cancelled"))) }
                 return
             }
@@ -182,6 +244,18 @@ final class DeviceEventCapture {
         lock.lock()
         if currentContext === context { currentContext = nil }
         lock.unlock()
+    }
+    private func clearLastContext(_ context: CaptureContext) {
+        lock.lock()
+        if lastContext === context { lastContext = nil }
+        lock.unlock()
+    }
+    private func isCurrent(_ context: CaptureContext) -> Bool {
+        guard context.isActive else { return false }
+        lock.lock()
+        let current = generation == context.generation
+        lock.unlock()
+        return current
     }
     private func run(context: CaptureContext, completion: @escaping (Result<Void,Error>) -> Void) {
         withExtendedLifetime(context) {
@@ -251,7 +325,7 @@ final class DeviceEventCapture {
             watchdog.setEventHandler { [weak self, weak context] in
                 guard let self, let context, context.isActive else { return }
                 self.lock.lock()
-                let expired = ProcessInfo.processInfo.systemUptime - self.lease > 1
+                let expired = ProcessInfo.processInfo.systemUptime - self.lease > 2.5
                 self.lock.unlock()
                 if expired { self.abort(context:context,reason:.linkTimeout,message:"Direct link timed out; local input restored") }
             }
@@ -273,7 +347,7 @@ final class DeviceEventCapture {
             }
             DispatchQueue.main.async { completion(.success(())) }
             while context.isActive {
-                CFRunLoopRunInMode(.defaultMode, 0.2, false)
+                CFRunLoopRunInMode(.defaultMode, 0.05, true)
             }
         }
     }
@@ -308,6 +382,21 @@ final class DeviceEventCapture {
         }
     }
     private func count(_ key:String) { lock.lock(); counters[key,default:0] += 1; lock.unlock() }
+    private func countDynamic(_ prefix: String, value: String, limit: Int = 32) {
+        let key = prefix + value
+        lock.lock()
+        var seen = dynamicCounterKeys[prefix] ?? []
+        if seen.contains(key) {
+            counters[key, default: 0] += 1
+        } else if seen.count < limit {
+            seen.insert(key)
+            dynamicCounterKeys[prefix] = seen
+            counters[key, default: 0] += 1
+        } else {
+            counters[prefix + "Other", default: 0] += 1
+        }
+        lock.unlock()
+    }
     private func handle(_ type: CGEventType, event: CGEvent, context: CaptureContext) -> Unmanaged<CGEvent>? {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             abort(context:context,reason:.tapDisabled,message:"Input capture stopped by macOS; local input restored")
@@ -344,10 +433,10 @@ final class DeviceEventCapture {
         }
         let sourcePID = event.getIntegerValueField(.eventSourceUnixProcessID)
         if pointerPositionEvent, sourcePID > 0 {
-            count("processPointer"); count("processPointerPID" + String(sourcePID))
+            count("processPointer"); countDynamic("processPointerPID", value: String(sourcePID))
             if senders.isEmpty {
                 count("syntheticPointer"); count("syntheticPointerType" + String(type.rawValue))
-                count("syntheticPointerPID" + String(sourcePID))
+                countDynamic("syntheticPointerPID", value: String(sourcePID))
                 count("unidentified"); count("unidentifiedType" + String(type.rawValue))
                 return Unmanaged.passUnretained(event)
             }
@@ -363,16 +452,19 @@ final class DeviceEventCapture {
         // and often omit the physical keyboard's IOHIDEvent sender ID.
         let systemMediaKey = context.nativeKeyboardEnabled && type.rawValue == NativeKeyboardEvent.systemType &&
             NativeKeyboardEvent.accepts(event) && senders.isEmpty && sourcePID == 0
-        guard !senders.isEmpty || companion || systemMediaKey else {
+        let fnKeyEvent = context.nativeKeyboardEnabled && type == .flagsChanged &&
+            event.getIntegerValueField(.keyboardEventKeycode) == 63 &&
+            sourcePID == 0
+        guard !senders.isEmpty || companion || systemMediaKey || fnKeyEvent else {
             count("unidentified"); count("unidentifiedType" + String(type.rawValue)); if type == .scrollWheel { count("scrollUnidentified") }
             if nativeGestureEvent { count("gestureUnidentified") }
             rememberLocalPointer(type,event:event,context:context)
             return Unmanaged.passUnretained(event)
         }
         let eligible = nativeGestureEvent ? context.gestureAllowed : context.allowed
-        guard companion || systemMediaKey || !eligible.isDisjoint(with:senders) else {
+        guard companion || systemMediaKey || (fnKeyEvent && senders.isEmpty) || !eligible.isDisjoint(with:senders) else {
             count("excluded"); count("excludedType" + String(type.rawValue));
-            for sender in senders.prefix(4) { count("excludedSender" + String(sender)) }
+            for sender in senders.prefix(4) { countDynamic("excludedSender", value: String(sender)) }
             if type == .scrollWheel { count("scrollExcluded") }
             if nativeGestureEvent { count("gestureExcluded") }
             rememberLocalPointer(type,event:event,context:context)
@@ -380,6 +472,7 @@ final class DeviceEventCapture {
         }
         if companion { count("gestureCompanionMatched") }
         if systemMediaKey { count("systemKeyCompanionMatched") }
+        if fnKeyEvent && senders.isEmpty { count("fnCompanionMatched") }
         if nativeGestureEvent {
             count("gestureQuartzType" + String(event.type.rawValue))
             count("gestureAppKitType" + String(NSEvent(cgEvent:event)?.type.rawValue ?? 0))
@@ -390,9 +483,11 @@ final class DeviceEventCapture {
                 count("nativeScrollForwarded")
                 count(event.getDoubleValueField(.scrollWheelEventPointDeltaAxis1) < 0 ? "nativeScrollUp" : "nativeScrollDown")
             }
+            guard isCurrent(context) else { return Unmanaged.passUnretained(event) }
             count("gestureForwarded"); context.onInput(packet); return nil
         }
         if context.nativeKeyboardEnabled, let packet = NativeKeyboardEvent.encode(event), packet.isValid {
+            guard isCurrent(context) else { return Unmanaged.passUnretained(event) }
             count("nativeKeyboardForwarded"); count("nativeKeyboardType" + String(type.rawValue))
             if type == .flagsChanged { count("fnForwarded") }
             context.onInput(packet); return nil
@@ -405,7 +500,7 @@ final class DeviceEventCapture {
                 abort(context:context,reason:.emergencyReturn,message:"Emergency return to local input")
                 return Unmanaged.passUnretained(event)
             }
-            let down = type == .flagsChanged ? (code == 57 ? event.flags.contains(.maskAlphaShift) : code == 63 ? event.flags.contains(.maskSecondaryFn) : CGEventSource.keyState(.hidSystemState,key:CGKeyCode(code))) : type == .keyDown
+            let down = type == .flagsChanged ? context.modifierDown(code: code, flags: event.flags) : type == .keyDown
             packet = InputPacket(.key,code:code,down:down,flags:event.flags.rawValue,isRepeat:event.getIntegerValueField(.keyboardEventAutorepeat) != 0)
             count("keyboard")
         case .mouseMoved,.leftMouseDragged,.rightMouseDragged:
@@ -414,6 +509,7 @@ final class DeviceEventCapture {
             // Restore only an identified internal-trackpad move. Other mice pass through
             // unchanged and update the anchor; no global disassociation or delta replay.
             if !context.gestureAllowed.isDisjoint(with:senders) {
+                guard isCurrent(context) else { return Unmanaged.passUnretained(event) }
                 if CGWarpMouseCursorPosition(context.localPointer) == .success { count("localTrackpadPointerRestored") }
                 else { count("localTrackpadPointerRestoreFailed") }
             }
@@ -424,7 +520,7 @@ final class DeviceEventCapture {
             count("scrollMatched")
         default: return Unmanaged.passUnretained(event)
         }
-        guard packet.isValid else { return Unmanaged.passUnretained(event) }
+        guard packet.isValid, isCurrent(context) else { return Unmanaged.passUnretained(event) }
         context.onInput(packet); return nil
     }
     deinit { stop() }

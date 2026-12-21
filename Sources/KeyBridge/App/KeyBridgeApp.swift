@@ -28,7 +28,7 @@ final class KeyBridgeDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.accessory)
         store = BridgeStore(initialMode:CommandLine.arguments.contains("--bluetooth") ? .bluetooth : CommandLine.arguments.contains("--wired") ? .wired : nil)
         item = NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength)
-        item.button?.image = BrandAssets.menuIcon()
+        item.button?.image = BrandAssets.menuIcon(status: .busy)
         item.button?.target = self; item.button?.action = #selector(toggle)
         item.button?.toolTip = "KeyBridge · 键桥"
         DistributedNotificationCenter.default().addObserver(self,selector:#selector(showRequested),name:Notification.Name("org.keybridge.show"),object:nil)
@@ -39,11 +39,52 @@ final class KeyBridgeDelegate: NSObject, NSApplicationDelegate {
         }
         popover.contentViewController = NSHostingController(rootView:root)
         installDismissObservers()
-        observer = store.$forwarding.combineLatest(store.$microphoneState).receive(on:DispatchQueue.main).sink { [weak self] active, microphone in
-            self?.item?.button?.image = BrandAssets.menuIcon(active:active || ["sending","receiving","paused"].contains(microphone))
-            self?.item?.button?.toolTip = microphone == "sending" ? "KeyBridge · Microphone sharing / 麦克风共享中" : "KeyBridge · 键桥"
+        observer = Publishers.CombineLatest4(store.$phase, store.$forwarding, store.$microphoneState, store.$mode)
+            .combineLatest(store.$language)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] state, language in
+                guard let self, let store = self.store else { return }
+                let (phase, forwarding, microphone, _) = state
+                let isMicrophoneActive = ["sending", "receiving", "paused"].contains(microphone)
+                let iconStatus: MenuIconStatus = switch phase {
+                case .connected:
+                    (forwarding || isMicrophoneActive) ? .connectedForwarding : .connectedIdle
+                case .searching, .connecting, .pairing, .unstable:
+                    .busy
+                case .disconnected:
+                    .disconnected
+                }
+                self.item?.button?.image = BrandAssets.menuIcon(status: iconStatus)
+
+                let isChinese = language == "zh"
+                var parts = [store.appName, store.status]
+                if forwarding {
+                    parts.append(isChinese ? "键鼠转发中" : "Forwarding input")
+                }
+                switch microphone {
+                case "sending":
+                    parts.append(isChinese ? "麦克风共享中" : "Microphone sharing")
+                case "receiving":
+                    parts.append(isChinese ? "正在接收麦克风" : "Receiving microphone")
+                case "paused":
+                    parts.append(isChinese ? "麦克风已暂停" : "Microphone paused")
+                default:
+                    break
+                }
+                self.item?.button?.toolTip = parts.joined(separator: " · ")
+            }
+        if CommandLine.arguments.contains("--enable-launch-at-login") {
+            store.setLaunchAtLogin(true)
         }
-        DispatchQueue.main.asyncAfter(deadline:.now()+0.4) { [weak self] in self?.show() }
+        let launchedAtLogin: Bool = {
+            if CommandLine.arguments.contains("--background") { return true }
+            guard let event = NSAppleEventManager.shared().currentAppleEvent,
+                  event.eventID == kAEOpenApplication else { return false }
+            return event.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
+        }()
+        if !launchedAtLogin {
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.4) { [weak self] in self?.show() }
+        }
         DispatchQueue.main.asyncAfter(deadline:.now()+0.9) { [weak self] in
             if CommandLine.arguments.contains("--request-input") { self?.store.grantInput() }
             if CommandLine.arguments.contains("--request-control") { self?.store.grantReceive() }

@@ -31,5 +31,5 @@ KEYBRIDGE_AUDIO_SIGN_IDENTITY="${KEYBRIDGE_AUDIO_SIGN_IDENTITY:-${KEYBRIDGE_SIGN
 codesign --force --sign "$KEYBRIDGE_AUDIO_SIGN_IDENTITY" --timestamp=none "$KEYBRIDGE_AUDIO_BUNDLE"
 chmod -R go-w "$KEYBRIDGE_AUDIO_STAGE"
 /usr/bin/pkgbuild --root "$KEYBRIDGE_AUDIO_STAGE" --install-location / --ownership recommended \
-  --scripts "$KEYBRIDGE_AUDIO_ROOT/script/audio-driver-installer" --identifier org.keybridge.audio.microphone.pkg --version 1.7 "$KEYBRIDGE_AUDIO_OUT/KeyBridge-Microphone.pkg" >&2
+  --scripts "$KEYBRIDGE_AUDIO_ROOT/script/audio-driver-installer" --identifier org.keybridge.audio.microphone.pkg --version 1.7.2 "$KEYBRIDGE_AUDIO_OUT/KeyBridge-Microphone.pkg" >&2
 printf '%s\n' "$KEYBRIDGE_AUDIO_OUT/KeyBridge-Microphone.pkg"

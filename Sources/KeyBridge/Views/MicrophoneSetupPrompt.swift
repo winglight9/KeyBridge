@@ -15,15 +15,9 @@ enum MicrophoneSetupPrompt {
             alert.messageText = title
             alert.informativeText = message
             alert.addButton(withTitle: action)
-            let cancelTitle: String
-            if let cancel {
-                cancelTitle = cancel
-            } else if title.isEmpty {
-                cancelTitle = Locale.preferredLanguages.first?.hasPrefix("zh") == true ? "取消" : "Cancel"
-            } else {
-                cancelTitle = title.unicodeScalars.contains { !$0.isASCII } ? "取消" : "Cancel"
+            if let cancel, !cancel.isEmpty {
+                alert.addButton(withTitle: cancel)
             }
-            alert.addButton(withTitle: cancelTitle)
             NSApp.activate(ignoringOtherApps: true)
             completion(alert.runModal() == .alertFirstButtonReturn)
         }

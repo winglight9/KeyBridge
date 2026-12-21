@@ -10,7 +10,7 @@ let package = Package(
         .executableTarget(name: "KeyBridge", dependencies: ["KeyBridgeCore"], linkerSettings: [
             .linkedFramework("AVFoundation"), .linkedFramework("CoreAudio"), .linkedFramework("AppKit"), .linkedFramework("IOKit"),
             .linkedFramework("CoreBluetooth"), .linkedFramework("Network"),
-            .linkedFramework("Security"), .linkedFramework("SystemConfiguration")
+            .linkedFramework("Security"), .linkedFramework("ServiceManagement"), .linkedFramework("SystemConfiguration")
         ]),
         .executableTarget(name: "KeyBridgeChecks", dependencies: ["KeyBridgeCore"], path: "Tests/KeyBridgeCoreTests")
     ],

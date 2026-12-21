@@ -12,19 +12,34 @@ pm = toolchain / 'lib/swift/pm/ManifestAPI'
 destination = root / 'work/toolchain'
 destination.mkdir(parents=True, exist_ok=True)
 module = pm / 'PackageDescription.swiftmodule'
-public = module / 'arm64-apple-macos.swiftinterface'
-private = module / 'arm64-apple-macos.private.swiftinterface'
 def compiler_version(path):
     return next((line for line in path.read_text().splitlines() if line.startswith('// swift-compiler-version:')), '')
+def has_version_mismatch(mod_dir):
+    if not mod_dir.exists():
+        return False
+    for public in sorted(mod_dir.glob('*-apple-macos.swiftinterface')):
+        if public.name.endswith('.private.swiftinterface'):
+            continue
+        private = public.with_name(public.stem + '.private.swiftinterface')
+        if private.exists() and compiler_version(public) != compiler_version(private):
+            return True
+    return False
 local_pm = destination / 'ManifestAPI'
 manifest_marker = destination / 'use-manifest-overlay'
-if public.exists() and private.exists() and compiler_version(public) != compiler_version(private):
-    local_pm.mkdir(exist_ok=True)
-    shutil.copy2(pm / 'libPackageDescription.dylib', local_pm)
+if has_version_mismatch(module):
+    if local_pm.exists():
+        shutil.rmtree(local_pm)
+    local_pm.mkdir(parents=True, exist_ok=True)
+    dylib = pm / 'libPackageDescription.dylib'
+    if dylib.exists():
+        shutil.copy2(dylib, local_pm)
     for name in ['PackageDescription.swiftmodule', 'CompilerPluginSupport.swiftmodule']:
+        src = pm / name
+        if not src.exists():
+            continue
         target = local_pm / name
         target.mkdir(exist_ok=True)
-        for file in (pm / name).iterdir():
+        for file in src.iterdir():
             if '.private.' not in file.name:
                 shutil.copy2(file, target / file.name)
     manifest_marker.touch()

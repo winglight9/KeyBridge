@@ -11,7 +11,7 @@ const translations = {
   heroBadge: 'macOS 14+ · Apple Silicon 测试版 · 免费开源',
   headline: '一副键盘，<br>管两台 Mac。',
   intro: '直接用 MacBook 自带的键盘和触摸板去操控另一台 Mac，在菜单栏点一下就能切。<br>你桌上的外接鼠标不受影响，继续留在本机用。',
-  download: '下载 v1.7.2',
+  download: '下载 v1.7.3',
   viewGithub: '去 GitHub 看看',
   recommendedTag: '日常首选',
   connectionPriority: '插一根雷雳线几乎零延迟 · 手边没线也能用蓝牙顶上',
@@ -34,22 +34,22 @@ const translations = {
 
   featuresEyebrow: '桌上有两台 Mac，其实一副键鼠就够了',
   featureHeading: '点一下，接着打字。',
-  featureIntro: '桌面上不用摆两把键盘，也不用开远程桌面投屏。安静待在菜单栏里，想控哪台点一下就行。',
+  featureIntro: '桌面上不用摆两把键盘，也不用开远程桌面投屏。安静待在菜单栏里，通过彩色状态角标一眼看清当前连接状态，想控哪台点一下就行。',
   featureOneTitle: '打字和触摸板，跟平时一模一样。',
-  featureOneBody: '继续用你最顺手的 MacBook 键盘，顶部功能键、移动、点击、拖拽、双指顺滑滚动（方向和你平时习惯一致）全都能用。打开实验开关后，三指四指等原生多指手势也能直接给另一台 Mac 识别，不是拿快捷键硬凑的。',
+  featureOneBody: '继续用你最顺手的 MacBook 键盘，顶部功能键、第三方输入法长按 Fn 语音输入（如微信输入法等）、移动、点击、拖拽、双指顺滑滚动（方向和你平时习惯一致）全都能用。三指四指等原生多指手势现已默认开启（齿轮菜单可随时关闭），直接交给另一台 Mac 原生识别，不是拿快捷键硬凑的。',
   chipScroll: '双指顺滑滚动',
-  chipFn: '顶部功能键',
-  chipGestures: '原生多指手势（尝鲜）',
+  chipFn: '功能键与长按 Fn 语音',
+  chipGestures: '原生多指手势（默认开启）',
   featureTwoTitle: '外接鼠标，永远不会被抢走。',
   featureTwoBody: '插在显示器或本机上的外接鼠标始终归本机自己用，绝不接管。随时用鼠标点菜单栏就能切回本机、重连或停用；键盘也留了一键急救快捷键，怎么都不怕卡住。',
   emergencyLabel: '一键切回本机',
-  newIn16: '1.7.2 优化',
+  newIn16: '1.7.3 加固',
   featureLockTitle: '防休眠，不挡屏保。',
-  featureLockBody: '开启「连接期间防休眠」后，键桥仅在连接期间阻止整机系统休眠，不再阻止屏保或显示器关闭。不改系统设置，关闭开关或退出软件立刻恢复。',
+  featureLockBody: '开启「连接期间防休眠」后，键桥仅在连接期间阻止整机系统休眠，不再阻止屏保或显示器关闭；同时自动检测息屏/屏保锁屏与自动注销风险，提醒任意设备退回登录界面将无法使用键盘。不改系统设置，关闭开关或退出软件立刻恢复。',
   featureThreeTitle: '两台直连加密，不经过任何云端。',
   featureThreeBody: '两台电脑装同一个小软件，核对一下两边显示的 6 位验证码就能配对。所有按键和触控数据加密直传，不用注册账号、没有中转服务器，也不会偷偷切到 Wi-Fi。',
   featureRecoveryTitle: '拔线、合盖立刻松手，不怕卡键。',
-  featureRecoveryBody: '一旦拔线、合盖、休眠或连接断开，键桥会马上释放所有按键并把控制权交回本机。如果只是偶尔抖动一下，它会先安全暂停，恢复后自动连回去，不用重新设置。',
+  featureRecoveryBody: '保持持续长连接并在短暂波动后自动重连；确认主-客角色后即锁定直到断开连接。一旦拔线、合盖或休眠，键桥会马上释放所有按键并把控制权交回本机。',
   testedNote: '实测说明：作者已在 M1 Pro MacBook + Mac mini M4（两台均为 macOS 15.8.1）的有线直连下长期日常实测通过（含原生多指手势与外置鼠标独立）。其他机型和系统版本尚未逐一测完，欢迎去 GitHub 反馈。',
 
   connEyebrow: '两种连接方式',
@@ -60,7 +60,7 @@ const translations = {
   bestChoice: '推荐主力',
   thunderboltBody: '拿一根明确标明 Thunderbolt 3 / 4 / 5 认证的双头 Type-C 线，把两台 Mac 直接连起来就行。买 USB4 线的话，记得问清楚客服是否支持两台 Mac 之间的「雷雳网桥」——光写“100W快充”“全功能”“4K投屏”的线不一定能用。',
   tbSpec1: '打字和摸触摸板几乎感觉不到延迟，体验最接近本机',
-  tbSpec2: '支持开启原生多指手势（实验功能）',
+  tbSpec2: '默认开启原生多指手势（齿轮菜单可随时关闭）',
   tbSpec3: '支持把 MacBook 麦克风共享过去（实验功能）',
   bluetoothSub: '不用插线 · 临时顶一下',
   wirelessBackup: '无线备用',
@@ -80,7 +80,7 @@ const translations = {
   micEyebrow: '尝鲜功能 · 仅限插线',
   microphoneHeading: 'Mac mini 没麦？直接借 MacBook 的用。',
   microphoneIntro: '通过加密的雷雳线把一台 Mac 的麦克风借给另一台。默认关闭，要开语音时点一下开关就行。',
-  microphoneBody: '在菜单里勾选「共享麦克风」后，如果还缺权限或组件，软件会一步步提示你补齐。两边都准备好了开关才会真正亮起；哪边点关闭都会立刻停掉收音。',
+  microphoneBody: '在菜单里勾选「共享麦克风」后，如果还缺权限或组件，软件会一步步提示你补齐。两边都准备好了开关才会真正亮起；哪边点关闭都会立刻停掉收音；断线或异常时会自动重试，并在多次失败后弹窗提示。',
   micPoint1: '只走加密的雷雳有线直连，声音清晰、低延迟（蓝牙不支持传麦）',
   micPoint2: '接收端装一次虚拟麦克风组件就能马上用，不用重启电脑',
   micPoint3: '在微信、腾讯会议等软件里选「KeyBridge Microphone」就行，不改你系统默认设置',
@@ -95,13 +95,13 @@ const translations = {
   setupHeading: '几分钟就能用起来。',
   setupIntro: '两台 Mac 装同一个软件、给一次权限、对一下 6 位验证码就搞定。',
   stepOneTitle: '两台都装上同一个软件',
-  stepOneBody: '下载键桥 v1.7.2，先拖进「应用程序」文件夹再打开（这样系统不会反复弹权限）。目前支持 macOS 14 及以上的 Apple Silicon（M 系列芯片）Mac。',
+  stepOneBody: '下载键桥 v1.7.3，先拖进「应用程序」文件夹再打开（这样系统不会反复弹权限）。目前支持 macOS 14 及以上的 Apple Silicon（M 系列芯片）Mac。',
   stepTwoTitle: '给一下系统权限',
   stepTwoBody: '打字那台给「输入监控」和「辅助功能」权限；被控制那台给「辅助功能」权限。弹窗问本地网络或蓝牙时点允许即可。',
   permInput: '输入监控',
   permAccess: '辅助功能',
   stepThreeTitle: '核对验证码，选谁控谁',
-  stepThreeBody: '确认两台屏幕上显示的 6 位数字一样，各自点同意。然后在菜单里选好用哪台控哪台，两边会自动同步，不用各设一遍。',
+  stepThreeBody: '确认两台屏幕上显示的 6 位数字一样，各自点同意。在菜单里选好用哪台控哪台，确认主-客角色后即锁定直到断开连接，两边自动保持同步。',
   permPair: '双端核对 6 位验证码',
   betaTitle: '第一次打开被系统拦住了？正常现象',
   betaNote: '因为这是免费的开源测试版，还没花钱买 Apple 开发者公证，macOS 第一次打开会弹警告。确认无误后，去「系统设置 → 隐私与安全性」拉到底点「仍要打开」就行，千万别把整个系统保护关掉。',
@@ -115,9 +115,9 @@ const translations = {
   faqPortQ: 'Mac mini 应该插前面还是后面？',
   faqPortA: '新款 Mac mini M4 / M4 Pro 必须插机身背面的三个雷雳口之一。前面那两个 Type-C 口只是普通 USB 3，插上去连不上。',
   faqGestureQ: '触摸板能用三指、四指手势吗？',
-  faqGestureA: '移动、点击、拖拽和双指顺滑滚动装好就能用。三指四指等原生多指手势属于实验功能，需要在菜单里手动勾开（作者在 M1 Pro → Mac mini M4 / macOS 15.8.1 有线连接下实测可用）。它把原生手势直接交给另一台 Mac 识别，不是拿快捷键硬模拟的。',
+  faqGestureA: '移动、点击、拖拽、双指顺滑滚动以及三指四指等原生多指手势现已默认开启，在齿轮菜单可随时关闭（作者在 M1 Pro → Mac mini M4 / macOS 15.8.1 有线连接下实测可用）。它把原生手势直接交给另一台 Mac 识别，不是拿快捷键硬模拟的。',
   faqLockQ: '开启防休眠会影响屏保启动吗？',
-  faqLockA: '不会。键桥 1.7.2 的「连接期间防休眠」只阻止整机系统休眠，不再阻止屏保或显示器休眠；关掉开关或退出软件后立刻恢复，且不会改动系统设置。',
+  faqLockA: '不会。键桥 1.7.3 的「连接期间防休眠」只阻止整机系统休眠，不再阻止屏保或显示器休眠；软件还会自动检测息屏/屏保锁屏与自动注销风险，提醒任意设备退回登录界面将无法使用键盘。关掉开关或退出软件后立刻恢复，且不会改动系统设置。',
   faqWifiQ: '会走 Wi-Fi 吗？',
   faqWifiA: '不会。只走你选的雷雳线或蓝牙，绝不偷偷切到 Wi-Fi。',
   faqMouseQ: '想切回本机，用鼠标点就行吗？',
@@ -129,7 +129,7 @@ const translations = {
 
   ctaHeading: '桌上有两台 Mac？现在就试试。',
   ctaBody: '免费、开源、原生 Swift 打造，支持 macOS 14+ 与 Apple Silicon。',
-  releaseNotes: '看看 1.7.2 更新了啥',
+  releaseNotes: '看看 1.7.3 更新了啥',
   chineseName: '/ 键桥',
   releases: '历史版本',
   architecture: '实现原理',
@@ -233,7 +233,7 @@ function updatePreview() {
 
   if (isBt) {
     demoHint.textContent = lockActive
-      ? (language === 'zh' ? '蓝牙备用连接中 · 不会自动锁屏（传麦需要插线）' : 'Bluetooth backup · screen stays awake (mic needs cable)')
+      ? (language === 'zh' ? '蓝牙备用连接中 · 防止整机休眠（允许屏保，传麦需插线）' : 'Bluetooth backup · prevents system sleep, allows screen saver (mic needs cable)')
       : (language === 'zh' ? '蓝牙备用连接中 · 延迟会比插线略高（传麦需要插线）' : 'Bluetooth backup · slightly higher delay (mic needs cable)');
   } else if (micActive) {
     demoHint.textContent = language === 'zh'
@@ -241,7 +241,7 @@ function updatePreview() {
       : 'Thunderbolt active · keyboard, trackpad & mic streaming';
   } else {
     demoHint.textContent = lockActive
-      ? (language === 'zh' ? '雷雳线直连中 · 这会儿不会自动熄屏锁屏' : 'Connected over Thunderbolt · screen stays awake')
+      ? (language === 'zh' ? '雷雳线直连中 · 防止整机休眠（允许屏保）' : 'Connected over Thunderbolt · prevents system sleep, allows screen saver')
       : (language === 'zh' ? '雷雳线直连中 · 低延迟，支持多指手势与传麦' : 'Connected over Thunderbolt · low latency & mic ready');
   }
 }

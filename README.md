@@ -8,7 +8,7 @@ A lightweight macOS menu bar app that lets you use your MacBook’s built-in key
 
 **macOS 14+ · Apple Silicon Beta · 简体中文 / English · MIT**
 
-[官网 / Website](https://keybridge.886366.xyz/) · [下载 v1.7 / Download](https://github.com/winglight9/KeyBridge/releases/tag/v1.7) · [安装指南 / Setup](docs/setup.md) · [实现原理 / Architecture](docs/architecture.md) · [安全说明 / Security](SECURITY.md)
+[官网 / Website](https://keybridge.886366.xyz/) · [下载 v1.7.3 / Download](https://github.com/winglight9/KeyBridge/releases/tag/v1.7.3) · [安装指南 / Setup](docs/setup.md) · [实现原理 / Architecture](docs/architecture.md) · [安全说明 / Security](SECURITY.md)
 
 ---
 
@@ -18,9 +18,12 @@ A lightweight macOS menu bar app that lets you use your MacBook’s built-in key
 | --- | --- |
 | 雷雳有线直连（打字、指针、点击、拖拽、双指顺滑滚动） | **已实测可用**（日常主力推荐，几乎无感延迟） |
 | 蓝牙无线连接（打字、指针、点击、拖拽、双指滚动） | **已实测可用**（手边没线时备用，延迟会比插线高） |
-| 原生多指手势 & 外接鼠标独立留在本机 | **下述有线组合已实测可用**（实验开关默认关闭，需手动开启） |
-| 防止自动锁屏（v1.6 新增） | **可用**（连接时临时保持亮屏，不改系统设置，关闭或退出立即恢复） |
-| 有线麦克风共享（实验功能） | **尝鲜阶段**（默认关闭，仅限插线；尚未测完所有语音软件） |
+| 菜单栏状态角标 & 长连接自动重连 | **已支持**（菜单栏图标圆点角标实时显示连接状态，支持后台长连接自动重连与防降频优化） |
+| 主-客确认后锁定与断开恢复 | **已支持**（确认主-客关系后锁定控制方向直至断开连接，断开后立即恢复各自本地控制） |
+| 第三方 Fn 长按语音输入（如微信输入法等） | **已支持**（支持接管并转发第三方输入法长按 Fn 触发的语音输入） |
+| 原生多指手势 & 外接鼠标独立留在本机 | **下述有线组合已实测可用**（默认开启，可在齿轮菜单中关闭） |
+| 防止整机休眠（v1.7.3 优化） | **可用**（连接期间仅阻止整机空闲休眠，不再阻止屏保或显示器休眠，支持锁屏/自动注销风险检测与提醒——任意设备退回登录界面无法使用键盘；不改系统设置，关闭或退出立即恢复） |
+| 有线麦克风共享（实验功能） | **尝鲜阶段**（默认关闭，仅限插线；支持链路恢复后自动重试与多次失败弹窗提示，尚未测完所有语音软件） |
 | Touch ID、开机/锁屏前输入、Force Touch 重按 | **不支持** |
 
 > **实测范围说明：** 作者已在 **M1 Pro MacBook → M4 Mac mini（两台均为 macOS 15.8.1）** 的有线连接下长期日常实测通过，涵盖打字、触摸板、原生多指手势与外接鼠标独立使用。其他机型、系统版本及第三方应用的兼容性尚未逐一测完，欢迎提交反馈。
@@ -31,7 +34,7 @@ A lightweight macOS menu bar app that lets you use your MacBook’s built-in key
 
 ## 三步用起来 / Quick start
 
-1. **两台都装同一个软件**：下载 [KeyBridge v1.7](https://github.com/winglight9/KeyBridge/releases/tag/v1.7)，先拖进「应用程序」再打开，避免系统反复弹窗要权限。
+1. **两台都装同一个软件**：下载 [KeyBridge v1.7.3](https://github.com/winglight9/KeyBridge/releases/tag/v1.7.3)，先拖进「应用程序」再打开，避免系统反复弹窗要权限。
 2. **给一次权限**：打字那台给「输入监控 + 辅助功能」，被控制那台给「辅助功能」；弹窗询问本地网络或蓝牙时点允许。
 3. **核对 6 位验证码，选谁控谁**：两边确认 6 位数字一致并点同意，在菜单里选好用哪台控哪台即可（两边自动同步，不用重复设）。
 
@@ -53,7 +56,7 @@ A lightweight macOS menu bar app that lets you use your MacBook’s built-in key
 - Use a **certified Thunderbolt 3, 4, or 5 USB-C cable** (or a USB4 cable explicitly confirmed for Mac-to-Mac Thunderbolt networking). Charging wattage or display labels alone are not enough.
 - **Mac mini (2024, M4 / M4 Pro):** always use one of the **three rear Thunderbolt ports**. The two front USB-C ports are USB 3 only and cannot establish Thunderbolt Bridge.
 
-更多线材排查见 [setup.md](docs/setup.md#cable-and-ports--线材与接口) 与 [v1.7 发布说明](docs/release-1.7.md)。
+更多线材排查见 [setup.md](docs/setup.md#cable-and-ports--线材与接口) 与 [v1.7.3 发布说明](docs/release-1.7.3.md)。
 
 ---
 

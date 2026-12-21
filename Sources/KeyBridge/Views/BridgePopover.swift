@@ -45,6 +45,7 @@ struct BridgePopover: View {
             }
 
             routeCard
+                .disabled(store.routeLocked)
 
             if !store.pairingCode.isEmpty {
                 pairingCard
@@ -125,6 +126,19 @@ struct BridgePopover: View {
                 selection: Binding(get: { store.targetID }, set: store.chooseTarget),
                 source: false
             )
+            if store.routeLocked {
+                hairlineDivider
+                HStack(spacing: 5) {
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 10))
+                    Text(store.text("Host and guest locked until disconnected", "主-客关系已锁定，断开连接后可重新选择"))
+                        .font(.system(size: 10.5))
+                }
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+            }
         }
         .background(surfaceFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(surfaceStroke, lineWidth: 0.5))
@@ -274,12 +288,13 @@ struct BridgePopover: View {
     private var actionBar: some View {
         HStack(spacing: 6) {
             Button {
-                store.stopForwarding()
+                store.disconnect()
             } label: {
-                Text(store.text("Stop", "停止转发"))
+                Text(store.text("Disconnect", "断开连接"))
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.bordered)
+            .disabled(store.phase == .disconnected)
 
             Button {
                 store.retry()
@@ -332,27 +347,37 @@ struct BridgePopover: View {
                         .foregroundStyle(.red)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+
+                if store.preventAutomaticLock {
+                    if store.hasLockScreenRisk {
+                        VStack(alignment: .leading, spacing: 4) {
+                            let reasons = store.chinese ? store.lockScreenRiskReasonsZh : store.lockScreenRiskReasonsEn
+                            Text(store.text(
+                                "Risk: \(reasons.joined(separator: "; ")). If either Mac returns to the login screen, keyboard forwarding stops.",
+                                "风险提示：\(reasons.joined(separator: "；"))。一旦任意设备退回登录界面，键盘将无法继续使用。"
+                            ))
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                            Button(store.text("Lock Screen Settings", "锁定屏幕设置")) {
+                                store.openLockScreenSettings()
+                            }
+                            .controlSize(.mini)
+                            .buttonStyle(.bordered)
+                        }
+                    } else {
+                        Text(store.text(
+                            "Note: If either Mac locks or returns to the login screen, keyboard forwarding stops.",
+                            "提示：若任意设备锁屏或退回登录界面，键盘将无法继续使用。"
+                        ))
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
-
-            hairlineDivider
-
-            HStack(spacing: 6) {
-                Text(store.text("Multi-finger gestures", "多指手势"))
-                    .font(.system(size: 12))
-                Spacer(minLength: 6)
-                Toggle(store.text("Multi-finger gestures", "多指手势"), isOn: $store.gestureForwardingEnabled)
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .help(store.text(
-                "Forwards native multi-finger trackpad gestures. Toggling pauses forwarding.",
-                "转发原生多指触控板手势。更改此项会暂停转发。"
-            ))
 
             hairlineDivider
 
@@ -366,7 +391,7 @@ struct BridgePopover: View {
                     Spacer(minLength: 6)
                     Toggle(
                         store.text("Share microphone", "共享麦克风"),
-                        isOn: Binding(get: { store.microphoneEnabled }, set: store.setMicrophoneEnabled)
+                        isOn: Binding(get: { store.microphoneEnabled || store.microphonePreparing }, set: store.setMicrophoneEnabled)
                     )
                     .labelsHidden()
                     .toggleStyle(.switch)
@@ -380,6 +405,53 @@ struct BridgePopover: View {
                     Text(store.microphoneError.isEmpty ? store.microphoneSetupMessage : store.microphoneError)
                         .font(.system(size: 10.5))
                         .foregroundStyle(store.microphoneError.isEmpty ? Color.secondary : Color.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else if ["sending", "receiving", "paused", "muted"].contains(store.microphoneState) {
+                    Text(store.microphoneStatus)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(Color.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+
+            hairlineDivider
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(store.text("Launch at login", "开机自启动"))
+                        .font(.system(size: 12))
+                    Spacer(minLength: 6)
+                    Toggle(
+                        store.text("Launch at login", "开机自启动"),
+                        isOn: Binding(get: { store.launchAtLogin }, set: store.setLaunchAtLogin)
+                    )
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                }
+
+                if store.launchAtLoginRequiresApproval {
+                    HStack(spacing: 6) {
+                        Text(store.text("Approve in System Settings → Login Items", "请在系统设置 → 登录项中允许"))
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 4)
+                        Button(store.text("Open", "打开")) {
+                            store.openLaunchAtLoginSettings()
+                        }
+                        .controlSize(.mini)
+                        .buttonStyle(.bordered)
+                    }
+                }
+
+                if !store.launchAtLoginError.isEmpty {
+                    Text(store.launchAtLoginError)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.red)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -406,6 +478,12 @@ struct BridgePopover: View {
             Menu {
                 Button("English") { store.language = "en" }
                 Button("简体中文") { store.language = "zh" }
+                Divider()
+                Button(store.gestureForwardingEnabled
+                       ? store.text("Multi-finger gestures: On", "多指手势：已开启")
+                       : store.text("Multi-finger gestures: Off", "多指手势：已关闭")) {
+                    store.gestureForwardingEnabled.toggle()
+                }
                 Divider()
                 Button(store.text("Disconnect", "断开连接")) { store.disconnect() }
                 Button(store.text("Copy diagnostics", "复制诊断信息")) { store.copyDiagnostics() }

@@ -1,11 +1,16 @@
 import AppKit
 import CoreGraphics
 
+guard CommandLine.arguments.count > 1 else {
+    fputs("Usage: render_icons.swift <repo-root>\n", stderr)
+    exit(2)
+}
 let root = URL(fileURLWithPath:CommandLine.arguments[1])
 let assets = root.appendingPathComponent("Assets/Brand")
 let outputs = root.appendingPathComponent("outputs")
 let fm = FileManager.default
 try fm.createDirectory(at:assets,withIntermediateDirectories:true)
+try fm.createDirectory(at:outputs,withIntermediateDirectories:true)
 let navy = NSColor(calibratedRed:0.035,green:0.16,blue:0.22,alpha:1)
 let mint = NSColor(calibratedRed:0.40,green:0.96,blue:0.79,alpha:1)
 func rounded(_ rect:NSRect,_ radius:CGFloat,_ color:NSColor) {

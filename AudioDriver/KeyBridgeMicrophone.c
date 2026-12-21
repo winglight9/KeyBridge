@@ -29,13 +29,23 @@ static _Atomic bool gStreamActive = true, gEnabled = false;
 static _Atomic UInt64 gEpoch = 1, gLastPacket = 0;
 static UInt64 gAnchor;
 static double gTicksPerFrame;
+static pthread_mutex_t gBeginLock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t gWriterLock = PTHREAD_MUTEX_INITIALIZER;
 static pid_t gWriterPID;
 static UInt64 gWriterStartSec, gWriterStartUSec, gSession, gSequence, gWriteFrame;
 static uid_t gWriterUID;
-static _Atomic int gAuthStage = 0, gAuthCode = 0, gAuthPID = 0;
-static bool authFailure(int stage, int code, pid_t pid) {
-    atomic_store(&gAuthStage, stage); atomic_store(&gAuthCode, code); atomic_store(&gAuthPID, pid);
+static _Atomic int gAuthStage = 0, gAuthCode = 0;
+static bool isConsoleUID(uid_t uid) {
+    uid_t consoleUID = (uid_t)-1; gid_t consoleGID = 0;
+    CFStringRef console = SCDynamicStoreCopyConsoleUser(NULL, &consoleUID, &consoleGID);
+    if (console) CFRelease(console);
+    return consoleUID != (uid_t)-1 && consoleUID != 0 && uid == consoleUID;
+}
+static bool authFailure(int stage, int code, pid_t pid, bool record) {
+    if (record) {
+        atomic_store(&gAuthStage, stage);
+        atomic_store(&gAuthCode, code);
+    }
     os_log_error(OS_LOG_DEFAULT, "KeyBridge microphone writer authentication rejected: stage=%{public}d code=%{public}d pid=%{public}d", stage, code, pid);
     return false;
 }
@@ -75,14 +85,11 @@ static bool processInfo(pid_t pid, struct proc_bsdinfo *out) {
     return true;
 }
 static bool authenticatedWriter(pid_t pid, struct proc_bsdinfo *info) {
-    if (!processInfo(pid, info)) return authFailure(1, errno, pid);
-    uid_t consoleUID = (uid_t)-1; gid_t consoleGID = 0;
-    CFStringRef console = SCDynamicStoreCopyConsoleUser(NULL, &consoleUID, &consoleGID);
-    if (console) CFRelease(console);
-    if (consoleUID == (uid_t)-1 || consoleUID == 0 || info->pbi_uid != consoleUID) return authFailure(2, EACCES, pid);
+    if (!processInfo(pid, info)) return authFailure(1, errno, pid, false);
+    if (!isConsoleUID(info->pbi_uid)) return authFailure(2, EACCES, pid, false);
     char path[PROC_PIDPATHINFO_MAXSIZE] = {0};
     if (proc_pidpath(pid, path, sizeof(path)) <= 0 ||
-        strcmp(path, "/Applications/KeyBridge.app/Contents/MacOS/KeyBridge") != 0) return authFailure(3, EACCES, pid);
+        strcmp(path, "/Applications/KeyBridge.app/Contents/MacOS/KeyBridge") != 0) return authFailure(3, EACCES, pid, true);
     CFURLRef url = CFURLCreateWithFileSystemPath(NULL, CFSTR("/Applications/KeyBridge.app"), kCFURLPOSIXPathStyle, true);
     SecStaticCodeRef installed = NULL; SecRequirementRef requirement = NULL; SecCodeRef guest = NULL;
     CFNumberRef pidNumber = CFNumberCreate(NULL, kCFNumberIntType, &pid);
@@ -101,8 +108,8 @@ static bool authenticatedWriter(pid_t pid, struct proc_bsdinfo *info) {
     }
     if (guest) CFRelease(guest); if (requirement) CFRelease(requirement); if (installed) CFRelease(installed);
     if (attributes) CFRelease(attributes); if (pidNumber) CFRelease(pidNumber); if (url) CFRelease(url);
-    if (status != noErr) return authFailure(stage, status, pid);
-    atomic_store(&gAuthStage, 0); atomic_store(&gAuthCode, 0); atomic_store(&gAuthPID, pid);
+    if (status != noErr) return authFailure(stage, status, pid, true);
+    atomic_store(&gAuthStage, 0); atomic_store(&gAuthCode, 0);
     return true;
 }
 static bool sameWriter(pid_t pid) {
@@ -119,12 +126,24 @@ static OSStatus writePacket(pid_t pid, CFDataRef data) {
         (h.flags != 0 && h.flags != KB_AUDIO_FLAG_BEGIN && h.flags != KB_AUDIO_FLAG_END) ||
         ((h.flags != 0) != (h.frameCount == 0))) return kAudioHardwareIllegalOperationError;
     struct proc_bsdinfo info;
-    if (h.flags == KB_AUDIO_FLAG_BEGIN) {
-        if (h.sequence != 0 || !authenticatedWriter(pid, &info)) return kAudioHardwareIllegalOperationError;
+    bool isBegin = (h.flags == KB_AUDIO_FLAG_BEGIN);
+    if (isBegin) {
+        if (h.sequence != 0) return kAudioHardwareIllegalOperationError;
+        // Lock order is always gBeginLock -> gWriterLock; doIO() takes neither.
+        pthread_mutex_lock(&gBeginLock);
+        if (!authenticatedWriter(pid, &info)) {
+            pthread_mutex_unlock(&gBeginLock);
+            return kAudioHardwareIllegalOperationError;
+        }
     }
     pthread_mutex_lock(&gWriterLock);
     OSStatus status = noErr;
-    if (h.flags == KB_AUDIO_FLAG_BEGIN) {
+    if (isBegin) {
+        if (!isConsoleUID(info.pbi_uid)) {
+            authFailure(2, EACCES, pid, false);
+            status = kAudioHardwareIllegalOperationError;
+            goto done;
+        }
         clearRing(); gWriterPID = pid; gWriterUID = info.pbi_uid;
         gWriterStartSec = info.pbi_start_tvsec; gWriterStartUSec = info.pbi_start_tvusec;
         gSession = h.session; gSequence = 0;
@@ -169,12 +188,15 @@ static OSStatus writePacket(pid_t pid, CFDataRef data) {
     atomic_store_explicit(&gLastPacket, host, memory_order_release);
     atomic_store_explicit(&gEnabled, true, memory_order_release);
 done:
-    pthread_mutex_unlock(&gWriterLock); return status;
+    pthread_mutex_unlock(&gWriterLock);
+    if (isBegin) pthread_mutex_unlock(&gBeginLock);
+    return status;
 }
 
 static HRESULT query(void *driver, REFIID uuid, LPVOID *out) {
     if (!out) return E_POINTER; *out = NULL;
     CFUUIDRef id = CFUUIDCreateFromUUIDBytes(NULL, uuid);
+    if (!id) return E_NOINTERFACE;
     bool match = CFEqual(id, IUnknownUUID) || CFEqual(id, kAudioServerPlugInDriverInterfaceUUID); CFRelease(id);
     if (!match) return E_NOINTERFACE;
     atomic_fetch_add(&gRefs, 1); *out = driver; return S_OK;
@@ -182,7 +204,8 @@ static HRESULT query(void *driver, REFIID uuid, LPVOID *out) {
 static ULONG addRef(void *driver) { (void)driver; return atomic_fetch_add(&gRefs, 1) + 1; }
 static ULONG releaseRef(void *driver) { (void)driver; UInt32 old = atomic_load(&gRefs); while (old > 1 && !atomic_compare_exchange_weak(&gRefs, &old, old - 1)) {} return old > 1 ? old - 1 : 1; }
 static OSStatus initialize(AudioServerPlugInDriverRef d, AudioServerPlugInHostRef host) {
-    (void)d; gHost = host; mach_timebase_info_data_t tb; mach_timebase_info(&tb);
+    (void)d; gHost = host; mach_timebase_info_data_t tb;
+    if (mach_timebase_info(&tb) != KERN_SUCCESS || tb.numer == 0 || tb.denom == 0) return kAudioHardwareUnspecifiedError;
     gTicksPerFrame = (1e9 / KB_AUDIO_SAMPLE_RATE) * tb.denom / tb.numer; gAnchor = mach_absolute_time(); return noErr;
 }
 static OSStatus createDevice(AudioServerPlugInDriverRef d, CFDictionaryRef desc, const AudioServerPlugInClientInfo *client, AudioObjectID *out) {
@@ -262,7 +285,8 @@ static OSStatus getSize(AudioServerPlugInDriverRef d, AudioObjectID o, pid_t pid
 }
 #define RETURN_VALUE(TYPE, VALUE) do { TYPE value = (VALUE); memcpy(out, &value, sizeof(value)); return noErr; } while (0)
 static OSStatus getProperty(AudioServerPlugInDriverRef d, AudioObjectID o, pid_t pid, const AudioObjectPropertyAddress *a, UInt32 qs, const void *q, UInt32 capacity, UInt32 *used, void *out) {
-    if (!used || !hasProperty(d, o, pid, a)) return kAudioHardwareUnknownPropertyError;
+    if (!used) return kAudioHardwareIllegalOperationError;
+    if (!hasProperty(d, o, pid, a)) return kAudioHardwareUnknownPropertyError;
     UInt32 size = propertySize(o, a); if (capacity < size || (size && !out)) return kAudioHardwareBadPropertySizeError;
     *used = size; if (!size) return noErr; memset(out, 0, size);
     switch (a->mSelector) {
@@ -283,7 +307,7 @@ static OSStatus getProperty(AudioServerPlugInDriverRef d, AudioObjectID o, pid_t
         case kAudioPlugInPropertyTranslateUIDToDevice: {
             if (qs != sizeof(CFStringRef) || !q) return kAudioHardwareBadPropertySizeError;
             CFStringRef uid = *(const CFStringRef *)q;
-            RETURN_VALUE(AudioObjectID, uid && CFEqual(uid, CFSTR(KB_AUDIO_DEVICE_UID)) ? kDevice : kAudioObjectUnknown);
+            RETURN_VALUE(AudioObjectID, uid && CFGetTypeID(uid) == CFStringGetTypeID() && CFEqual(uid, CFSTR(KB_AUDIO_DEVICE_UID)) ? kDevice : kAudioObjectUnknown);
         }
         case kAudioDevicePropertyDeviceUID: RETURN_VALUE(CFStringRef, CFRetain(CFSTR(KB_AUDIO_DEVICE_UID)));
         case kAudioDevicePropertyModelUID: RETURN_VALUE(CFStringRef, CFRetain(CFSTR("org.keybridge.audio.microphone.model.v1")));
@@ -326,7 +350,7 @@ static OSStatus getProperty(AudioServerPlugInDriverRef d, AudioObjectID o, pid_t
         }
         case KB_AUDIO_WRITE_SELECTOR: { CFDataRef v = CFDataCreate(NULL, NULL, 0); if (!v) return kAudioHardwareUnspecifiedError; RETURN_VALUE(CFDataRef, v); }
         case KB_AUDIO_STATUS_SELECTOR: {
-            int protocol = 1, implementation = 3;
+            int protocol = 1, implementation = 4;
             CFNumberRef version = CFNumberCreate(NULL, kCFNumberIntType, &protocol);
             CFNumberRef impl = CFNumberCreate(NULL, kCFNumberIntType, &implementation);
             CFNumberRef stageNumber = NULL, codeNumber = NULL;
@@ -351,7 +375,7 @@ static OSStatus getProperty(AudioServerPlugInDriverRef d, AudioObjectID o, pid_t
             UInt64 last = atomic_load(&gLastPacket), now = mach_absolute_time();
             bool active = atomic_load(&gEnabled) && last && now >= last && (double)(now - last) < gTicksPerFrame * KB_AUDIO_SAMPLE_RATE / 4;
             const void *keys[7] = { CFSTR("protocol"), CFSTR("format"), CFSTR("receiving"), CFSTR("implementationVersion"), CFSTR("driverVersion"), CFSTR("authenticationStage"), CFSTR("authenticationCode") };
-            const void *values[7] = { version, CFSTR("48000/mono/float32"), active ? kCFBooleanTrue : kCFBooleanFalse, impl, CFSTR("1.7"), stageNumber, codeNumber };
+            const void *values[7] = { version, CFSTR("48000/mono/float32"), active ? kCFBooleanTrue : kCFBooleanFalse, impl, CFSTR("1.7.2"), stageNumber, codeNumber };
             CFIndex count = showAuthDetails ? 7 : 5;
             CFDictionaryRef v = CFDictionaryCreate(NULL, keys, values, count, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
             CFRelease(version); CFRelease(impl);
@@ -434,6 +458,7 @@ static OSStatus doIO(AudioServerPlugInDriverRef d, AudioObjectID o, AudioObjectI
     UInt64 last = atomic_load_explicit(&gLastPacket, memory_order_acquire), now = mach_absolute_time();
     if (!atomic_load_explicit(&gEnabled, memory_order_acquire) || !atomic_load(&gStreamActive) || !last || now < last ||
         (double)(now - last) > gTicksPerFrame * KB_AUDIO_SAMPLE_RATE / 4) return noErr;
+    if ((cycle->mInputTime.mFlags & kAudioTimeStampSampleTimeValid) == 0) return noErr;
     double time = cycle->mInputTime.mSampleTime;
     if (!isfinite(time) || time < 0 || time >= (double)(1ULL << 53)) return noErr;
     UInt64 epoch = atomic_load_explicit(&gEpoch, memory_order_acquire), first = (UInt64)time;
@@ -456,6 +481,6 @@ static AudioServerPlugInDriverInterface gInterface = {
 static AudioServerPlugInDriverInterface *gInterfacePointer = &gInterface;
 __attribute__((visibility("default"))) void *KeyBridgeAudioFactory(CFAllocatorRef allocator, CFUUIDRef type) {
     (void)allocator;
-    if (!CFEqual(type, kAudioServerPlugInTypeUUID)) return NULL;
+    if (!type || !CFEqual(type, kAudioServerPlugInTypeUUID)) return NULL;
     gDriver = &gInterfacePointer; atomic_fetch_add(&gRefs, 1); return gDriver;
 }

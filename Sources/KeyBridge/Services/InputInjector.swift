@@ -3,6 +3,21 @@ import ApplicationServices
 import KeyBridgeCore
 
 final class InputInjector {
+    private static let modifierKeyCodes: Set<Int> = [54,55,56,57,58,59,60,61,62,63]
+    private static let modifierReleaseMasks: [(CGEventFlags, Int, Int?)] = [
+        (.maskShift, 56, 60),
+        (.maskControl, 59, 62),
+        (.maskAlternate, 58, 61),
+        (.maskCommand, 55, 54),
+        (.maskSecondaryFn, 63, nil)
+    ]
+    private static func mouseEvent(for code: Int, down: Bool) -> (CGEventType, CGMouseButton) {
+        switch code {
+        case 1: return (down ? .rightMouseDown : .rightMouseUp, .right)
+        case 2: return (down ? .otherMouseDown : .otherMouseUp, .center)
+        default: return (down ? .leftMouseDown : .leftMouseUp, .left)
+        }
+    }
     private var keys = Set<Int>()
     private var buttons = Set<Int>()
     private let source = CGEventSource(stateID: .privateState)
@@ -31,7 +46,7 @@ final class InputInjector {
         switch packet.kind {
         case .key:
             guard let event = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(packet.code), keyDown: packet.down) else { return }
-            if [54,55,56,57,58,59,60,61,62,63].contains(packet.code) { event.type = .flagsChanged }
+            if Self.modifierKeyCodes.contains(packet.code) { event.type = .flagsChanged }
             flags = CGEventFlags(rawValue: packet.flags); event.flags = flags
             event.setIntegerValueField(.keyboardEventAutorepeat, value: packet.isRepeat ? 1 : 0)
             if packet.down { keys.insert(packet.code) } else { keys.remove(packet.code) }
@@ -42,8 +57,9 @@ final class InputInjector {
             cursor = point; lastMoveAt = ProcessInfo.processInfo.systemUptime
             postedPositions.append(point)
             if postedPositions.count > 64 { postedPositions.removeFirst(postedPositions.count - 64) }
-            let type: CGEventType = buttons.contains(0) ? .leftMouseDragged : buttons.contains(1) ? .rightMouseDragged : .mouseMoved
-            let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: buttons.contains(1) ? .right : .left)
+            let type: CGEventType = buttons.contains(0) ? .leftMouseDragged : buttons.contains(1) ? .rightMouseDragged : buttons.contains(2) ? .otherMouseDragged : .mouseMoved
+            let mouseButton: CGMouseButton = buttons.contains(0) ? .left : buttons.contains(1) ? .right : buttons.contains(2) ? .center : .left
+            let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: mouseButton)
             event?.setIntegerValueField(.mouseEventDeltaX, value: Int64(packet.dx.rounded()))
             event?.setIntegerValueField(.mouseEventDeltaY, value: Int64(packet.dy.rounded()))
             event?.flags = flags
@@ -51,13 +67,13 @@ final class InputInjector {
         case .button:
             let point = currentPointer()
             let button = Int32(packet.code)
-            let type: CGEventType = packet.code == 1 ? (packet.down ? .rightMouseDown : .rightMouseUp) : (packet.down ? .leftMouseDown : .leftMouseUp)
+            let (type, mouseButton) = Self.mouseEvent(for: packet.code, down: packet.down)
             if packet.down {
                 let now = ProcessInfo.processInfo.systemUptime
                 clickCount = lastButton == button && now - lastClick < NSEvent.doubleClickInterval && hypot(point.x-lastPoint.x, point.y-lastPoint.y) < 5 ? min(3, clickCount + 1) : 1
                 lastClick = now; lastPoint = point; lastButton = button; buttons.insert(packet.code)
             } else { buttons.remove(packet.code) }
-            let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: packet.code == 1 ? .right : .left)
+            let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: mouseButton)
             event?.flags = flags; event?.setIntegerValueField(.mouseEventClickState, value: clickCount); post(event, at: .cghidEventTap)
         case .scroll:
             scrollX += packet.dx; scrollY += packet.dy
@@ -84,25 +100,49 @@ final class InputInjector {
         }
     }
     func releaseAll() {
-        if Self.allowed {
-            for type in lastNativeGestures.keys.sorted() {
-                if let event = lastNativeGestures[type], let cancellation = NativeGestureEvent.cancelledCopy(of:event) {
-                    postNativeGesture(cancellation)
-                }
-            }
-        }
-        if Self.allowed {
-            for key in lastNativeKeys.keys.sorted() {
-                if let event = lastNativeKeys[key], let released = NativeKeyboardEvent.releasedCopy(event) { postNativeKey(released) }
-            }
-        }
+        let heldGestures = lastNativeGestures.keys.sorted().compactMap { lastNativeGestures[$0] }
+        let heldNativeKeys = lastNativeKeys.keys.sorted().compactMap { lastNativeKeys[$0] }
+        let heldKeys = keys.sorted()
+        let heldKeySet = Set(heldKeys)
+        let heldButtons = buttons.sorted()
+        let heldFlags = flags
+        let releasePoint = CGEvent(source: nil)?.location ?? cursor ?? .zero
         lastNativeKeys.removeAll()
         lastNativeGestures.removeAll()
-        for key in keys.sorted() { apply(InputPacket(.key, code: key, down: false)) }
-        for button in buttons.sorted() { apply(InputPacket(.button, code: button, down: false)) }
         keys.removeAll(); buttons.removeAll(); scrollX = 0; scrollY = 0; flags = []
         lastButton = nil; clickCount = 1
         cursor = nil; postedPositions.removeAll(); lastMoveAt = 0
+        guard Self.allowed else { return }
+        for event in heldGestures {
+            if let cancellation = NativeGestureEvent.cancelledCopy(of: event) {
+                postNativeGesture(cancellation)
+            }
+        }
+        for event in heldNativeKeys {
+            if let released = NativeKeyboardEvent.releasedCopy(event) { postNativeKey(released) }
+        }
+        for key in heldKeys { postSyntheticKeyRelease(key) }
+        for (mask, primary, secondary) in Self.modifierReleaseMasks {
+            guard heldFlags.contains(mask),
+                  !heldKeySet.contains(primary),
+                  secondary.map({ !heldKeySet.contains($0) }) ?? true else { continue }
+            postSyntheticKeyRelease(primary)
+        }
+        for button in heldButtons { postSyntheticButtonRelease(button, at: releasePoint) }
+    }
+    private func postSyntheticKeyRelease(_ code: Int) {
+        guard let event = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(code), keyDown: false) else { return }
+        if Self.modifierKeyCodes.contains(code) { event.type = .flagsChanged }
+        event.flags = []
+        event.setIntegerValueField(.keyboardEventAutorepeat, value: 0)
+        post(event, at: .cghidEventTap)
+    }
+    private func postSyntheticButtonRelease(_ code: Int, at point: CGPoint) {
+        let (type, mouseButton) = Self.mouseEvent(for: code, down: false)
+        let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: mouseButton)
+        event?.flags = []
+        event?.setIntegerValueField(.mouseEventClickState, value: 1)
+        post(event, at: .cghidEventTap)
     }
     /// Mark every replay, including releases, before it reaches other event taps.
     /// Another remote-control app can replace this metadata, so this is not a

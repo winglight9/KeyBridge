@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 KEYBRIDGE_MODE="${1:-run}"
+case "$KEYBRIDGE_MODE" in
+  run|--build-only|--verify|--debug|--logs|--telemetry) ;;
+  *) printf '%s\n' 'Usage: build_and_run.sh [run|--build-only|--verify|--debug|--logs|--telemetry]' >&2; exit 2 ;;
+esac
 KEYBRIDGE_CONFIGURATION="${KEYBRIDGE_CONFIGURATION:-debug}"
 KEYBRIDGE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$KEYBRIDGE_ROOT"
@@ -27,8 +31,8 @@ cat > "$KEYBRIDGE_APP/Contents/Info.plist" <<'PLIST'
 <key>CFBundleDisplayName</key><string>KeyBridge</string>
 <key>CFBundleIconFile</key><string>KeyBridgeAppIcon.icns</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>1.7.2</string>
-<key>CFBundleVersion</key><string>13</string>
+<key>CFBundleShortVersionString</key><string>1.7.3</string>
+<key>CFBundleVersion</key><string>14</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSPrincipalClass</key><string>NSApplication</string>
 <key>LSUIElement</key><true/>
@@ -52,7 +56,7 @@ STRINGS
 KEYBRIDGE_AUDIO_PKG="$(KEYBRIDGE_SIGN_IDENTITY="${KEYBRIDGE_SIGN_IDENTITY:-}" "$KEYBRIDGE_ROOT/script/build_audio_driver.sh" | tail -n 1)"
 cp "$KEYBRIDGE_AUDIO_PKG" "$KEYBRIDGE_APP/Contents/Resources/KeyBridge-Microphone.pkg"
 if [[ -n "${KEYBRIDGE_SIGN_IDENTITY:-}" ]]; then
-  /usr/bin/codesign --force --sign "$KEYBRIDGE_SIGN_IDENTITY" --options runtime --timestamp=none --entitlements "$KEYBRIDGE_ROOT/Assets/KeyBridge.entitlements" "$KEYBRIDGE_APP"
+  /usr/bin/codesign --force --sign "$KEYBRIDGE_SIGN_IDENTITY" --options runtime --entitlements "$KEYBRIDGE_ROOT/Assets/KeyBridge.entitlements" "$KEYBRIDGE_APP"
 else
   python3 "$KEYBRIDGE_ROOT/script/prepare_signing.py" "$KEYBRIDGE_ROOT" --sign "$KEYBRIDGE_APP"
 fi

@@ -51,7 +51,7 @@ final class MicrophoneReceiver {
                 DispatchQueue.main.async { completion("Virtual microphone component is not loaded.") }; return
             }
             session = UInt64.random(in: 1...UInt64.max); sequence = 0; sessionOpen = false
-            let status = write(flags: 1, samples: [])
+            let status = write(flags: 1, samples: [], sequence: 0)
             if status == noErr {
                 sessionOpen = true
                 if isCurrent(streamID) {
@@ -86,11 +86,14 @@ final class MicrophoneReceiver {
                 let value = Int16(bitPattern: UInt16(bytes[index]) | UInt16(bytes[index + 1]) << 8)
                 return Float(value) / 32768
             }
-            sequence += 1
-            let status = write(flags: 0, samples: samples)
-            if status == noErr { DispatchQueue.main.async { [weak self] in
-                guard self?.isCurrent(token) == true else { return }; accepted()
-            } } else {
+            let nextSequence = sequence + 1
+            let status = write(flags: 0, samples: samples, sequence: nextSequence)
+            if status == noErr {
+                sequence = nextSequence
+                DispatchQueue.main.async { [weak self] in
+                    guard self?.isCurrent(token) == true else { return }; accepted()
+                }
+            } else {
                 end()
                 guard isCurrent(token) else { return }
                 DispatchQueue.main.async { [weak self] in
@@ -108,10 +111,10 @@ final class MicrophoneReceiver {
         lock.lock(); defer { lock.unlock() }; return generation == token
     }
     private func end() {
-        if sessionOpen && session != 0 { sequence += 1; _ = write(flags: 2, samples: []) }
+        if sessionOpen && session != 0 { _ = write(flags: 2, samples: [], sequence: sequence + 1) }
         sessionOpen = false; session = 0; sequence = 0; device = AudioObjectID(kAudioObjectUnknown)
     }
-    private func write(flags: UInt32, samples: [Float]) -> OSStatus {
+    private func write(flags: UInt32, samples: [Float], sequence: UInt64) -> OSStatus {
         var packet = Data()
         func append<T: FixedWidthInteger>(_ value: T) {
             var little = value.littleEndian; withUnsafeBytes(of: &little) { packet.append(contentsOf: $0) }

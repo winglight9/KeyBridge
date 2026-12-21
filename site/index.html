@@ -38,8 +38,8 @@
           "alternateName": ["KeyBridge", "键桥"],
           "description": "A lightweight macOS menu bar app that lets you use your MacBook keyboard, built-in trackpad, and experimental wired microphone on another Mac over a direct Thunderbolt cable or Bluetooth, while keeping your external mouse independent.",
           "url": "https://keybridge.886366.xyz/",
-          "downloadUrl": "https://github.com/winglight9/KeyBridge/releases/download/v1.7.2/KeyBridge-1.7.2.zip",
-          "softwareVersion": "1.7.2",
+          "downloadUrl": "https://github.com/winglight9/KeyBridge/releases/download/v1.7.3/KeyBridge-1.7.3.zip",
+          "softwareVersion": "1.7.3",
           "operatingSystem": "macOS 14.0+",
           "applicationCategory": "UtilitiesApplication",
           "inLanguage": ["en", "zh-CN"],
@@ -72,10 +72,10 @@
             },
             {
               "@type": "Question",
-              "name": "What if my MacBook locks while I am controlling the other Mac?",
+              "name": "Can I keep the Mac from sleeping during a session?",
               "acceptedAnswer": {
                 "@type": "Answer",
-                "text": "Turn on Keep Mac awake in KeyBridge 1.7.2. While connected, it prevents system idle sleep without blocking your screen saver or display sleep, and never changes your Mac’s system settings."
+                "text": "Turn on Keep Mac awake in KeyBridge 1.7.3. While connected, it prevents system idle sleep without blocking your screen saver or display sleep, automatically checks for screen-lock and auto-logout risks (reminding you that keyboard sharing stops working if either Mac returns to the login window), and never changes your Mac’s system settings."
               }
             },
             {
@@ -105,7 +105,7 @@
       <a class="brand" href="#" aria-label="KeyBridge home">
         <img src="assets/keybridge-icon.png" alt="" width="34" height="34">
         <span class="brand-name" data-i18n="brandName">KeyBridge</span>
-        <span class="version-pill">v1.7.2</span>
+        <span class="version-pill">v1.7.3</span>
       </a>
 
       <nav class="nav-links" aria-label="Main navigation">
@@ -123,7 +123,7 @@
           </svg>
         </a>
         <button class="lang-toggle" id="language" type="button" aria-label="Switch to Chinese">中文</button>
-        <a class="nav-download" href="https://github.com/winglight9/KeyBridge/releases/download/v1.7.2/KeyBridge-1.7.2.zip" data-i18n="navDownload">Download</a>
+        <a class="nav-download" href="https://github.com/winglight9/KeyBridge/releases/download/v1.7.3/KeyBridge-1.7.3.zip" data-i18n="navDownload">Download</a>
       </div>
     </div>
   </header>
@@ -140,11 +140,11 @@
       <p class="hero-intro" data-i18n="intro">Use your MacBook’s keyboard and trackpad to control another Mac right from the menu bar. Your external mouse stays untouched on its own Mac.</p>
 
       <div class="hero-actions">
-        <a class="btn btn-primary" href="https://github.com/winglight9/KeyBridge/releases/download/v1.7.2/KeyBridge-1.7.2.zip">
+        <a class="btn btn-primary" href="https://github.com/winglight9/KeyBridge/releases/download/v1.7.3/KeyBridge-1.7.3.zip">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M12 3v12m0 0-4.5-4.5M12 15l4.5-4.5M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>
           </svg>
-          <span data-i18n="download">Download v1.7.2</span>
+          <span data-i18n="download">Download v1.7.3</span>
         </a>
         <a class="btn btn-secondary" href="https://github.com/winglight9/KeyBridge">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -264,7 +264,7 @@
 
               <div class="popover-toggles">
                 <label class="toggle-row">
-                  <span data-i18n="toggleLock">Prevent automatic lock</span>
+                  <span data-i18n="toggleLock">Prevent system sleep</span>
                   <input type="checkbox" id="toggle-lock" checked>
                   <span class="switch-ui" aria-hidden="true"></span>
                 </label>
@@ -278,7 +278,7 @@
                 </label>
               </div>
 
-              <p class="popover-foot" id="demo-hint" data-i18n="hintWired">Connected over Thunderbolt · screen stays awake</p>
+              <p class="popover-foot" id="demo-hint" data-i18n="hintWired">Connected over Thunderbolt · prevents system sleep, allows screen saver</p>
             </div>
           </div>
 
@@ -319,7 +319,7 @@
       <div class="section-head">
         <span class="eyebrow" data-i18n="featuresEyebrow">MADE FOR TWO-MAC DESKS</span>
         <h2 data-i18n="featureHeading">Pick a Mac. Start typing.</h2>
-        <p class="section-intro" data-i18n="featureIntro">No extra keyboard cluttering your desk, no screen streaming, no messy main window. Just pick which Mac to control from the menu bar.</p>
+        <p class="section-intro" data-i18n="featureIntro">No extra keyboard cluttering your desk, no screen streaming, no messy main window. Just pick which Mac to control from the menu bar—with a colored status badge showing your live connection state at a glance.</p>
       </div>
 
       <div class="bento-grid">
@@ -332,11 +332,11 @@
             </svg>
           </div>
           <h3 data-i18n="featureOneTitle">Feels just like your own keyboard &amp; trackpad.</h3>
-          <p data-i18n="featureOneBody">Type normally with native function keys, click, drag, and scroll smoothly with two fingers in the exact direction you are used to. You can also turn on experimental multi-finger gestures—your swipes and pinches are handled natively by the other Mac, not faked with keyboard shortcuts.</p>
+          <p data-i18n="featureOneBody">Type normally with native function keys (including long-press Fn voice input for third-party input methods like WeType), click, drag, and scroll smoothly with two fingers in the exact direction you are used to. Multi-finger gestures are on by default and can be turned off anytime in the gear menu—your swipes and pinches are handled natively by the other Mac, not faked with keyboard shortcuts.</p>
           <div class="card-chips">
             <span class="chip" data-i18n="chipScroll">Smooth 2-finger scroll</span>
-            <span class="chip" data-i18n="chipFn">Native Fn keys</span>
-            <span class="chip chip-accent" data-i18n="chipGestures">Multi-finger gestures (Beta)</span>
+            <span class="chip" data-i18n="chipFn">Native Fn &amp; voice input</span>
+            <span class="chip chip-accent" data-i18n="chipGestures">Multi-finger gestures (On by default)</span>
           </div>
         </article>
 
@@ -365,10 +365,10 @@
                 <path d="M8 11V7a4 4 0 0 1 7.4-2"/>
               </svg>
             </div>
-            <span class="new-badge" data-i18n="newIn16">Updated in 1.7.2</span>
+            <span class="new-badge" data-i18n="newIn16">Hardened in 1.7.3</span>
           </div>
           <h3 data-i18n="featureLockTitle">Stay awake without blocking screen saver.</h3>
-          <p data-i18n="featureLockBody">Turn on “Keep Mac awake” so your idle Mac doesn’t enter system sleep while connected—while still allowing your screen saver and display sleep to work normally.</p>
+          <p data-i18n="featureLockBody">Turn on “Keep Mac awake” so your idle Mac doesn’t enter system sleep while connected—while still allowing your screen saver and display sleep to work normally. KeyBridge also automatically checks for display-sleep/screen-saver lock and auto-logout risks, reminding you that keyboard sharing stops working if either Mac returns to the login window.</p>
         </article>
 
         <!-- Card 4: One app, zero cloud -->
@@ -392,7 +392,7 @@
             </svg>
           </div>
           <h3 data-i18n="featureRecoveryTitle">Never gets your keyboard stuck.</h3>
-          <p data-i18n="featureRecoveryBody">Unplug the cable, close the lid, or put a Mac to sleep and KeyBridge immediately lets go of all keys and returns input locally. If the link hiccups briefly, it pauses safely and reconnects automatically.</p>
+          <p data-i18n="featureRecoveryBody">Stay connected over a persistent link with automatic reconnect after brief hiccups, and keep confirmed host and target roles locked until you disconnect. Unplug the cable, close the lid, or put a Mac to sleep and KeyBridge immediately lets go of all keys and returns input locally.</p>
         </article>
       </div>
 
@@ -422,7 +422,7 @@
           <p class="transport-desc" data-i18n="thunderboltBody">Connect the two Macs directly with a certified Thunderbolt 3, 4, or 5 cable. If you buy a USB4 cable, double-check that it explicitly supports Mac-to-Mac Thunderbolt networking—labels like “100W”, “full-featured”, or “4K” aren’t enough.</p>
           <ul class="spec-list">
             <li data-i18n="tbSpec1">Snappy, near-native feel for typing and trackpad</li>
-            <li data-i18n="tbSpec2">Supports experimental multi-finger trackpad gestures</li>
+            <li data-i18n="tbSpec2">Supports native multi-finger trackpad gestures (on by default; toggle in gear menu)</li>
             <li data-i18n="tbSpec3">Supports experimental microphone sharing</li>
           </ul>
         </article>
@@ -483,7 +483,7 @@
           <span class="eyebrow" data-i18n="micEyebrow">EXPERIMENTAL · CABLE ONLY</span>
           <h2 data-i18n="microphoneHeading">Borrow your MacBook’s mic on the other Mac.</h2>
           <p class="section-intro" data-i18n="microphoneIntro">Using a Mac mini without a mic? Turn on one switch to send your MacBook’s microphone over the encrypted Thunderbolt cable. Off by default.</p>
-          <p class="mic-body" data-i18n="microphoneBody">Turn on “Share microphone” right under the gestures option. If a permission or driver is missing, KeyBridge walks you through it. Both Macs show it active only when audio is actually flowing, and turning it off on either Mac stops it immediately.</p>
+          <p class="mic-body" data-i18n="microphoneBody">Turn on “Share microphone” in the menu. If a permission or driver is missing, KeyBridge walks you through it. Both Macs show it active only when audio is actually flowing, turning it off on either Mac stops it immediately, and if the audio stream drops or errors out, KeyBridge retries automatically and alerts you after repeated failures.</p>
           <ul class="mic-bullets">
             <li data-i18n="micPoint1">Clear, low-latency 48 kHz audio over the encrypted Thunderbolt cable (no Bluetooth audio)</li>
             <li data-i18n="micPoint2">One-time virtual mic install on the receiving Mac—activates right away with no reboot</li>
@@ -550,7 +550,7 @@
         <li class="step-card">
           <div class="step-num">01</div>
           <h3 data-i18n="stepOneTitle">Install on both Macs</h3>
-          <p data-i18n="stepOneBody">Download KeyBridge v1.7.2 and drag it into Applications on both Macs first (so macOS doesn’t ask for permissions twice). Built for Apple Silicon Macs on macOS 14+.</p>
+          <p data-i18n="stepOneBody">Download KeyBridge v1.7.3 and drag it into Applications on both Macs first (so macOS doesn’t ask for permissions twice). Built for Apple Silicon Macs on macOS 14+.</p>
           <div class="step-tags">
             <span>/Applications/KeyBridge.app</span>
           </div>
@@ -567,7 +567,7 @@
         <li class="step-card">
           <div class="step-num">03</div>
           <h3 data-i18n="stepThreeTitle">Pair &amp; pick your target</h3>
-          <p data-i18n="stepThreeBody">Check that the 6-digit code matches on both screens and approve. Choose your keyboard under Device and target Mac under Apply to—both Macs stay in sync automatically.</p>
+          <p data-i18n="stepThreeBody">Check that the 6-digit code matches on both screens and approve. Choose your keyboard under Device and target Mac under Apply to—once host and target roles are confirmed, they stay locked in sync until you disconnect.</p>
           <div class="step-tags">
             <span data-i18n="permPair">6-digit pairing code</span>
           </div>
@@ -610,11 +610,11 @@
           </details>
           <details>
             <summary><span data-i18n="faqGestureQ">Which trackpad gestures work?</span><span class="chevron" aria-hidden="true"></span></summary>
-            <p data-i18n="faqGestureA">Moving, clicking, dragging, and smooth two-finger scrolling work out of the box. Multi-finger gestures (like switching desktops or Mission Control) are available as an optional beta toggle and work over Thunderbolt—tested on M1 Pro → Mac mini M4 (macOS 15.8.1). They are handled natively by the other Mac, not faked with fixed shortcuts.</p>
+            <p data-i18n="faqGestureA">Moving, clicking, dragging, smooth two-finger scrolling, and multi-finger gestures (like switching desktops or Mission Control) are on by default over Thunderbolt—and can be turned off anytime in the gear menu. Tested on M1 Pro → Mac mini M4 (macOS 15.8.1); gestures are handled natively by the other Mac, not faked with fixed shortcuts.</p>
           </details>
           <details>
             <summary><span data-i18n="faqLockQ">Will keeping my Mac awake block the screen saver?</span><span class="chevron" aria-hidden="true"></span></summary>
-            <p data-i18n="faqLockA">No. In KeyBridge 1.7.2, “Keep Mac awake” only prevents system idle sleep while connected—it never blocks your screen saver or display sleep, and never alters System Settings.</p>
+            <p data-i18n="faqLockA">No. In KeyBridge 1.7.3, “Keep Mac awake” only prevents system idle sleep while connected—it never blocks your screen saver or display sleep, and never alters System Settings. It also automatically checks for screen-lock after display sleep/screen saver and auto-logout risks, warning you that keyboard sharing won’t work if either Mac returns to the login window.</p>
           </details>
           <details>
             <summary><span data-i18n="faqWifiQ">Does it use Wi-Fi?</span><span class="chevron" aria-hidden="true"></span></summary>
@@ -643,11 +643,11 @@
         <h2 data-i18n="ctaHeading">Ready to use one keyboard for both Macs?</h2>
         <p data-i18n="ctaBody">Free, open source, and built natively for Apple Silicon Macs on macOS 14+.</p>
         <div class="hero-actions">
-          <a class="btn btn-primary" href="https://github.com/winglight9/KeyBridge/releases/download/v1.7.2/KeyBridge-1.7.2.zip">
-            <span data-i18n="download">Download v1.7.2</span>
+          <a class="btn btn-primary" href="https://github.com/winglight9/KeyBridge/releases/download/v1.7.3/KeyBridge-1.7.3.zip">
+            <span data-i18n="download">Download v1.7.3</span>
           </a>
-          <a class="btn btn-secondary" href="https://github.com/winglight9/KeyBridge/releases/tag/v1.7.2">
-            <span data-i18n="releaseNotes">What’s new in 1.7.2</span>
+          <a class="btn btn-secondary" href="https://github.com/winglight9/KeyBridge/releases/tag/v1.7.3">
+            <span data-i18n="releaseNotes">What’s new in 1.7.3</span>
           </a>
         </div>
       </div>
@@ -661,7 +661,7 @@
     </div>
     <div class="footer-links">
       <a href="https://github.com/winglight9/KeyBridge">GitHub</a>
-      <a href="https://github.com/winglight9/KeyBridge/releases/tag/v1.7.2" data-i18n="releases">Releases</a>
+      <a href="https://github.com/winglight9/KeyBridge/releases/tag/v1.7.3" data-i18n="releases">Releases</a>
       <a href="https://github.com/winglight9/KeyBridge/blob/main/docs/architecture.md" data-i18n="architecture">Architecture</a>
       <a href="https://github.com/winglight9/KeyBridge/blob/main/SECURITY.md" data-i18n="security">Security</a>
       <a href="https://github.com/winglight9/KeyBridge/blob/main/LICENSE">MIT</a>

@@ -66,7 +66,7 @@ public final class SecureSession {
             let packet: SequencedMessage
             if let (sequence,message) = try CompactInput.decode(plaintext) { packet = SequencedMessage(sequence:sequence,message:message) }
             else { packet = try decoder.decode(SequencedMessage.self, from: plaintext) }
-            guard packet.sequence == received + 1 else { throw BridgeError.invalid("Replay or missing packet") }
+            guard received < UInt64.max, packet.sequence == received + 1 else { throw BridgeError.invalid("Replay or missing packet") }
             received = packet.sequence
             if packet.message.kind == .approved { remoteApproved = true; completeIfReady(); return }
             guard ready else { throw BridgeError.invalid("Pairing approval required") }
@@ -107,6 +107,8 @@ public final class SecureSession {
         }
         let publicKey = try Curve25519.Signing.PublicKey(rawRepresentation: hello.body.signing)
         guard publicKey.isValidSignature(hello.signature, for: try encoder.encode(hello.body)) else { throw BridgeError.invalid("Identity signature invalid") }
+        let fp = SHA256.hash(data: hello.body.signing).map { String(format: "%02x", $0) }.joined()
+        guard hello.body.identity.id == fp else { throw BridgeError.invalid("Identity ID does not match signing key") }
         let remoteKey = try Curve25519.KeyAgreement.PublicKey(rawRepresentation: hello.body.ephemeral)
         let secret = try ephemeral.sharedSecretFromKeyAgreement(with: remoteKey)
         let localTranscript = Self.peerTranscript(ephemeral: ephemeral.publicKey.rawRepresentation, nonce: nonce,
@@ -119,7 +121,6 @@ public final class SecureSession {
         outboundKey = secret.hkdfDerivedSymmetricKey(using: SHA256.self, salt: salt, sharedInfo: Data("KeyBridge from \(identity.id)".utf8), outputByteCount: 32)
         inboundKey = secret.hkdfDerivedSymmetricKey(using: SHA256.self, salt: salt, sharedInfo: Data("KeyBridge from \(hello.body.identity.id)".utf8), outputByteCount: 32)
         peer = hello.body.identity
-        let fp = SHA256.hash(data: hello.body.signing).map { String(format: "%02x", $0) }.joined()
         fingerprint = fp
         let existing = pin(hello.body.identity.id)
         if existing == fp { approve() }
@@ -195,6 +196,7 @@ public final class SecureSession {
     private func sendEncrypted(_ message: Message) {
         do {
             guard let key = outboundKey else { throw BridgeError.invalid("No session key") }
+            guard sent < UInt64.max else { throw BridgeError.invalid("Sequence exhausted") }
             sent += 1
             let plaintext = try CompactInput.encode(sequence:sent,message:message) ?? encoder.encode(SequencedMessage(sequence: sent, message: message))
             let sealed = try ChaChaPoly.seal(plaintext, using: key, authenticating: Data("KeyBridge/v1".utf8)).combined
